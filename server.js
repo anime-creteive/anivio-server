@@ -48,17 +48,17 @@ process.on('uncaughtException', (err) => {
 // ============================================================================
 const APP_UPDATE_CONFIG = Object.freeze({
   // عند كل تحديث جديد: ارفع latest_version (مثلاً 1.2.1 أو 1.3.0) وارفع build_number (+1)
-  latest_version: '1.2.0',
-  build_number: 25,
+  latest_version: '1.2.1',
+  build_number: 26,
   download_url: 'https://github.com/anime-creteive/anivio/releases/latest/download/anivio-release.apk',
   force_update: false,
   notes: 'تحسينات في الأداء وسلاسة التصفح وإصلاحات عامة.',
 });
 
-// سجل المشغلات الـ103 (نفس سجل التطبيق؛ السيرفر يقبل أي playerId،
-// والقائمة للتوثيق والتحقق مثل PLAYER_IDS في سيرفر Sedhok)
+// سجل المشغلات الـ105 (نفس سجل التطبيق بما فيه uqload وdoodstream؛
+// السيرفر يقبل أي playerId، والقائمة خانات لوحة الويب والتحقق)
 const PLAYER_IDS = Object.freeze([
-  'mp4plus', 'anafast', 'streamzo', 'anaplayer', 'vidmoly', 'arabhd', 'estream', 'okhd', 'film77', 'cimanow', 'vidtube', 'updown', '1vid', 'cybervynx', 'mp4upload', 'vdesk', 'vidspeed', 'vidoba', 'cdnplus', 'ok.ru', 'youdbox', 'filemoon', 'mixdrop', 'fembed', 'voe', 'streamwish', 'vidshare', 'vidbm', 'extreamnow', 'ryderjet', 'hgcloud', 'streamhide', 'lulustream', 'byse', 'upzur', 'vk', 'abstream', 'uptostream', 'streamtape', 'firestream', 'okstream', 'vidara', 'streamhls', 'upnshare', 'abyssplayer', 'listeamed', 'dintezuvio', 'uploady', 'goodstream', 'vinovo', 'contentst', 'earnvids', 'upbolt', 'hexload', 'ghbrisk', 'wishfast', 'sfastwish', 'jodwish', 'sbanh', 'sbchill', 'sbbrisk', 'viewsb', 'sblongvu', 'likessb', 'sbsonic', 'hailindihg', 'filelions', 'fviplions', 'vidhidepro', 'hglink', 'gradehgplus', 'yonaplay', 'rakufy', 'soraplay', 'burstcloud', 'dailymotion', 'rutube', 'sibnet', 'yourupload', 'hqq', 'megamax', '4shared', 'vidyard', 'videas', 'michi', 'iplayerhls', '4meplayer', 'highload', 'vidrco', 'mega', 'videa', 'embedwish', 'wishembed', 'mwish', 'dwish', 'flaswish', 'kswplayer', 'strwish', 'awish', 'streamhg', 'vidhidevip', 'vidhidepre', 'smoothpre',
+  'mp4plus', 'anafast', 'streamzo', 'anaplayer', 'vidmoly', 'arabhd', 'estream', 'okhd', 'film77', 'cimanow', 'vidtube', 'updown', '1vid', 'cybervynx', 'mp4upload', 'vdesk', 'vidspeed', 'vidoba', 'cdnplus', 'ok.ru', 'youdbox', 'filemoon', 'mixdrop', 'fembed', 'voe', 'streamwish', 'vidshare', 'vidbm', 'extreamnow', 'ryderjet', 'hgcloud', 'streamhide', 'lulustream', 'byse', 'upzur', 'vk', 'abstream', 'uptostream', 'streamtape', 'firestream', 'okstream', 'vidara', 'streamhls', 'upnshare', 'abyssplayer', 'listeamed', 'dintezuvio', 'uploady', 'goodstream', 'vinovo', 'contentst', 'earnvids', 'upbolt', 'hexload', 'ghbrisk', 'wishfast', 'sfastwish', 'jodwish', 'sbanh', 'sbchill', 'sbbrisk', 'viewsb', 'sblongvu', 'likessb', 'sbsonic', 'hailindihg', 'filelions', 'fviplions', 'vidhidepro', 'hglink', 'gradehgplus', 'yonaplay', 'rakufy', 'soraplay', 'burstcloud', 'dailymotion', 'rutube', 'sibnet', 'yourupload', 'hqq', 'megamax', '4shared', 'vidyard', 'videas', 'michi', 'iplayerhls', '4meplayer', 'highload', 'vidrco', 'mega', 'videa', 'embedwish', 'wishembed', 'mwish', 'dwish', 'flaswish', 'kswplayer', 'strwish', 'awish', 'streamhg', 'vidhidevip', 'vidhidepre', 'smoothpre', 'uqload', 'doodstream',
 ]);
 
 const PORT = Number(process.env.PORT || 4000);
@@ -1564,7 +1564,7 @@ details.player .body{padding:0 14px 14px}
     </div>
     <div style="height:12px"></div>
     <input id="playerSearch" placeholder="ابحث عن مشغّل بالاسم...">
-    <p class="meta" style="margin:10px 0">خانات المشغلات الـ103: رابط مشاهدة ورابط تحميل وخانات جودات التحميل لكل مشغل. الخوادم اليدوية وخانتا uqload وDoodStream من التطبيق تبقى كما هي ولا تُمس.</p>
+    <p class="meta" style="margin:10px 0">خانات المشغلات الـ105 (بما فيها uqload وDoodStream): رابط مشاهدة ورابط تحميل وخانات جودات التحميل لكل مشغل. الخوادم اليدوية خارج الخانات تبقى كما هي ولا تُمس.</p>
     <div id="playersList"></div>
   </section>
 </main>
@@ -1819,10 +1819,23 @@ function openServers(ep){
       watch: playerUrls[pid] || '',
       download: downloadUrls[pid] || '',
       qualities: {},
+      watchQualities: {},
       referers: {},
       embed: null
     };
-    QUALITIES.forEach(function(q){ slotState[pid].qualities[q] = ''; });
+    // خانات pid_quality في الخريطتين تُسترجع كما هي (مطابق لأدمن
+    // التطبيق): تحميل الجودة ومشاهدتها، والمشاهدة العامة من أول خانة
+    // جودة إن غاب المفتاح العام، فلا تمسح إعادة الحفظ مفاتيح الجودات.
+    QUALITIES.forEach(function(q){
+      var digits = q.replace('p', '');
+      slotState[pid].qualities[q] =
+        downloadUrls[pid + '_' + digits] || downloadUrls[pid + '_' + q] || '';
+      slotState[pid].watchQualities[q] =
+        playerUrls[pid + '_' + digits] || playerUrls[pid + '_' + q] || '';
+      if (!slotState[pid].watch && slotState[pid].watchQualities[q]) {
+        slotState[pid].watch = slotState[pid].watchQualities[q];
+      }
+    });
   });
   (ep.servers || []).forEach(function(s){
     var st = slotState[s.playerId];
@@ -1838,6 +1851,9 @@ function openServers(ep){
       (!s.downloadUrl && s.url === st.watch);
     if (!watchOnly && QUALITIES.indexOf(s.quality) >= 0) {
       st.qualities[s.quality] = s.downloadUrl || s.url || '';
+      if (s.url && s.url !== s.downloadUrl && !st.watchQualities[s.quality]) {
+        st.watchQualities[s.quality] = s.url;
+      }
     }
   });
   $('serversTitle').textContent = 'سيرفرات الحلقة ' + ep.number + ' — ' + currentWork.titleAr;
@@ -1848,7 +1864,9 @@ function openServers(ep){
 function slotFilled(pid){
   var st = slotState[pid];
   if (st.watch.trim() || st.download.trim()) return true;
-  return QUALITIES.some(function(q){ return st.qualities[q].trim(); });
+  return QUALITIES.some(function(q){
+    return st.qualities[q].trim() || st.watchQualities[q].trim();
+  });
 }
 function renderPlayers(query){
   var q = query.trim().toLowerCase();
@@ -1865,7 +1883,9 @@ function renderPlayers(query){
       '<label>رابط التحميل</label>' +
       '<input dir="ltr" data-field="download" value="' + esc(st.download) + '">' +
       '<div class="qgrid">' + QUALITIES.map(function(qu){
-        return '<div><label>تحميل ' + qu + '</label>' +
+        return '<div><label>مشاهدة ' + qu + '</label>' +
+          '<input dir="ltr" data-field="qw:' + qu + '" value="' + esc(st.watchQualities[qu]) + '">' +
+          '<label>تحميل ' + qu + '</label>' +
           '<input dir="ltr" data-field="q:' + qu + '" value="' + esc(st.qualities[qu]) + '"></div>';
       }).join('') + '</div>' +
       '</div></details>';
@@ -1879,6 +1899,7 @@ $('playersList').addEventListener('input', function(ev){
   var field = input.getAttribute('data-field');
   if (field === 'watch') slotState[pid].watch = input.value;
   else if (field === 'download') slotState[pid].download = input.value;
+  else if (field.indexOf('qw:') === 0) slotState[pid].watchQualities[field.slice(3)] = input.value;
   else if (field.indexOf('q:') === 0) slotState[pid].qualities[field.slice(2)] = input.value;
 });
 var playerSearchTimer = null;
@@ -1911,15 +1932,22 @@ $('serversSaveBtn').addEventListener('click', function(){
     var made = 0;
     QUALITIES.forEach(function(q){
       var url = st.qualities[q].trim();
-      if (!url) return;
+      var qWatch = st.watchQualities[q].trim();
+      if (!url && !qWatch) return;
+      var watchForQ = qWatch || watch || url;
+      // خانة الجودة في الخريطتين بمفتاح pid_quality (أرقام فقط كما
+      // يقرؤها سباق التطبيق): مشاهدة وتحميلاً، مطابقاً لحفظ أدمن التطبيق.
+      var digits = q.replace('p', '');
+      if (url) downloadUrls[pid + '_' + digits] = url;
+      playerUrls[pid + '_' + digits] = watchForQ;
       servers.push({
         id: pid + '_' + q,
         name: pid,
         quality: q,
-        url: watch || url,
+        url: watchForQ,
         playerId: pid,
         downloadUrl: url,
-        isWebEmbed: Boolean(watch),
+        isWebEmbed: Boolean(qWatch || watch),
         referer: st.referers[q] || st.referers.base || ''
       });
       made++;
