@@ -55,6 +55,12 @@ const APP_UPDATE_CONFIG = Object.freeze({
   notes: 'تحسينات في الأداء وسلاسة التصفح وإصلاحات عامة.',
 });
 
+// سجل المشغلات الـ103 (نفس سجل التطبيق؛ السيرفر يقبل أي playerId،
+// والقائمة للتوثيق والتحقق مثل PLAYER_IDS في سيرفر Sedhok)
+const PLAYER_IDS = Object.freeze([
+  'mp4plus', 'anafast', 'streamzo', 'anaplayer', 'vidmoly', 'arabhd', 'estream', 'okhd', 'film77', 'cimanow', 'vidtube', 'updown', '1vid', 'cybervynx', 'mp4upload', 'vdesk', 'vidspeed', 'vidoba', 'cdnplus', 'ok.ru', 'youdbox', 'filemoon', 'mixdrop', 'fembed', 'voe', 'streamwish', 'vidshare', 'vidbm', 'extreamnow', 'ryderjet', 'hgcloud', 'streamhide', 'lulustream', 'byse', 'upzur', 'vk', 'abstream', 'uptostream', 'streamtape', 'firestream', 'okstream', 'vidara', 'streamhls', 'upnshare', 'abyssplayer', 'listeamed', 'dintezuvio', 'uploady', 'goodstream', 'vinovo', 'contentst', 'earnvids', 'upbolt', 'hexload', 'ghbrisk', 'wishfast', 'sfastwish', 'jodwish', 'sbanh', 'sbchill', 'sbbrisk', 'viewsb', 'sblongvu', 'likessb', 'sbsonic', 'hailindihg', 'filelions', 'fviplions', 'vidhidepro', 'hglink', 'gradehgplus', 'yonaplay', 'rakufy', 'soraplay', 'burstcloud', 'dailymotion', 'rutube', 'sibnet', 'yourupload', 'hqq', 'megamax', '4shared', 'vidyard', 'videas', 'michi', 'iplayerhls', '4meplayer', 'highload', 'vidrco', 'mega', 'videa', 'embedwish', 'wishembed', 'mwish', 'dwish', 'flaswish', 'kswplayer', 'strwish', 'awish', 'streamhg', 'vidhidevip', 'vidhidepre', 'smoothpre',
+]);
+
 const PORT = Number(process.env.PORT || 4000);
 const JWT_SECRET = process.env.JWT_SECRET || 'anivio_dev_secret_change_in_production_2026';
 const ADMIN_EMAIL = (process.env.ADMIN_USER || 'admin@anivio.app').toLowerCase();
@@ -1376,7 +1382,7 @@ function attachUser(req, _res, next) {
 
 function maintenanceGuard(req, res, next) {
   if (!db.appConfig?.maintenanceMode) return next();
-  const allowedPaths = ['/', '/health', '/app-version', '/api/health', '/api/config', '/api/auth/login', '/api/auth/me'];
+  const allowedPaths = ['/', '/health', '/app-version', '/players', '/api/health', '/api/config', '/api/auth/login', '/api/auth/me'];
   if (allowedPaths.includes(req.path) || req.path.startsWith('/api/admin')) return next();
   if (req.user && req.user.role === 'admin') return next();
   return res.status(503).json({
@@ -1412,6 +1418,10 @@ app.get('/', (_req, res) => {
     status: 'ok',
     docsHint: 'GET /api/health, GET /api/config, GET /api/bootstrap, GET /api/home',
   });
+});
+
+app.get('/players', (_req, res) => {
+  res.json({ count: PLAYER_IDS.length, players: PLAYER_IDS });
 });
 
 app.get('/app-version', (_req, res) => {
