@@ -1058,6 +1058,29 @@ function countUserPosts(userId) {
   return (db.community.posts || []).filter((p) => p.userId === userId).length;
 }
 
+
+function sanitizeUrlMap(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (typeof val === 'string' && val.trim()) out[String(k)] = val.trim();
+  }
+  return out;
+}
+
+function serializeServer(s) {
+  return {
+    id: s.id,
+    name: s.name,
+    quality: s.quality || '1080p',
+    url: s.url || '',
+    playerId: s.playerId || '',
+    downloadUrl: s.downloadUrl || '',
+    isWebEmbed: Boolean(s.isWebEmbed),
+    referer: s.referer || '',
+  };
+}
+
 function serializeWork(work, { includeEpisodes = true } = {}) {
   const episodes = Array.isArray(work.episodes) ? work.episodes : [];
   const seasonsSet = new Set(episodes.map((e) => e.seasonNumber || 1));
@@ -1089,14 +1112,7 @@ function serializeWork(work, { includeEpisodes = true } = {}) {
   if (includeEpisodes) {
     base.episodes = episodes.map((ep) => ({
       ...ep,
-      servers: (ep.servers || []).map((s) => ({
-        id: s.id,
-        name: s.name,
-        quality: s.quality || '1080p',
-        url: s.url || '',
-        isWebEmbed: Boolean(s.isWebEmbed),
-        referer: s.referer || '',
-      })),
+      servers: (ep.servers || []).map(serializeServer),
     }));
   }
   return base;
@@ -2670,14 +2686,7 @@ app.get('/api/works/:workId/episodes/:episodeId/servers', (req, res) => {
   if (!work) return res.status(404).json({ error: 'العمل غير موجود' });
   const ep = (work.episodes || []).find((e) => e.id === req.params.episodeId);
   if (!ep) return res.status(404).json({ error: 'الحلقة غير موجودة' });
-  const servers = (ep.servers || []).map((s) => ({
-    id: s.id,
-    name: s.name,
-    quality: s.quality || '1080p',
-    url: s.url || '',
-    isWebEmbed: Boolean(s.isWebEmbed),
-    referer: s.referer || '',
-  }));
+  const servers = (ep.servers || []).map(serializeServer);
   res.json({ workId: work.id, episodeId: ep.id, servers });
 });
 
@@ -4144,12 +4153,17 @@ app.post('/api/admin/works/:workId/episodes', requireAdmin, (req, res) => {
     introStartSec: b.introStartSec != null ? Number(b.introStartSec) : 0,
     introEndSec: b.introEndSec != null ? Number(b.introEndSec) : 85,
     subtitles: Array.isArray(b.subtitles) ? b.subtitles : [],
+    playerUrls: sanitizeUrlMap(b.playerUrls),
+    downloadUrls: sanitizeUrlMap(b.downloadUrls),
+    isNew: Boolean(b.isNew),
     servers: Array.isArray(b.servers)
       ? b.servers.map((s) => ({
           id: s.id || uid('srv'),
           name: String(s.name || 'سيرفر Anivio السريع'),
           quality: String(s.quality || '1080p'),
           url: String(s.url || ''),
+          playerId: String(s.playerId || ''),
+          downloadUrl: String(s.downloadUrl || ''),
           isWebEmbed: Boolean(s.isWebEmbed),
           referer: String(s.referer || ''),
         }))
@@ -4198,6 +4212,21 @@ app.put('/api/admin/works/:workId/episodes/:episodeId', requireAdmin, (req, res)
   if (b.introStartSec !== undefined) ep.introStartSec = Number(b.introStartSec) || 0;
   if (b.introEndSec !== undefined) ep.introEndSec = Number(b.introEndSec) || 85;
   if (Array.isArray(b.subtitles)) ep.subtitles = b.subtitles;
+  if (b.playerUrls !== undefined) ep.playerUrls = sanitizeUrlMap(b.playerUrls);
+  if (b.downloadUrls !== undefined) ep.downloadUrls = sanitizeUrlMap(b.downloadUrls);
+  if (b.isNew !== undefined) ep.isNew = Boolean(b.isNew);
+  if (Array.isArray(b.servers)) {
+    ep.servers = b.servers.map((s) => ({
+      id: s.id || uid('srv'),
+      name: String(s.name || 'سيرفر Anivio السريع'),
+      quality: String(s.quality || '1080p'),
+      url: String(s.url || ''),
+      playerId: String(s.playerId || ''),
+      downloadUrl: String(s.downloadUrl || ''),
+      isWebEmbed: Boolean(s.isWebEmbed),
+      referer: String(s.referer || ''),
+    }));
+  }
 
   recordAudit(req.user, 'episode.update', 'episode', ep.id, { workId: work.id });
   saveDb();
@@ -4229,6 +4258,8 @@ app.post('/api/admin/works/:workId/episodes/:episodeId/servers', requireAdmin, (
     name: String(b.name || 'سيرفر Anivio السريع').trim(),
     quality: String(b.quality || '1080p').trim(),
     url: String(b.url).trim(),
+    playerId: String(b.playerId || '').trim(),
+    downloadUrl: String(b.downloadUrl || '').trim(),
     isWebEmbed: Boolean(b.isWebEmbed),
     referer: String(b.referer || '').trim(),
   };
@@ -4251,6 +4282,8 @@ app.put('/api/admin/works/:workId/episodes/:episodeId/servers/:serverId', requir
   if (b.name !== undefined) srv.name = String(b.name).trim();
   if (b.quality !== undefined) srv.quality = String(b.quality).trim();
   if (b.url !== undefined) srv.url = String(b.url).trim();
+  if (b.playerId !== undefined) srv.playerId = String(b.playerId).trim();
+  if (b.downloadUrl !== undefined) srv.downloadUrl = String(b.downloadUrl).trim();
   if (b.isWebEmbed !== undefined) srv.isWebEmbed = Boolean(b.isWebEmbed);
   if (b.referer !== undefined) srv.referer = String(b.referer).trim();
 
