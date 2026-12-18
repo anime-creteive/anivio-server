@@ -1382,7 +1382,7 @@ function attachUser(req, _res, next) {
 
 function maintenanceGuard(req, res, next) {
   if (!db.appConfig?.maintenanceMode) return next();
-  const allowedPaths = ['/', '/health', '/app-version', '/players', '/api/health', '/api/config', '/api/auth/login', '/api/auth/me'];
+  const allowedPaths = ['/', '/admin', '/health', '/app-version', '/players', '/api/health', '/api/config', '/api/auth/login', '/api/auth/me'];
   if (allowedPaths.includes(req.path) || req.path.startsWith('/api/admin')) return next();
   if (req.user && req.user.role === 'admin') return next();
   return res.status(503).json({
@@ -1411,6 +1411,600 @@ app.use(maintenanceGuard);
 // ============================================================================
 // MODULE 1: HEALTH, PUBLIC CONFIG & BOOTSTRAP
 // ============================================================================
+// ============================================================================
+// لوحة أدمن الويب — صفحة واحدة على GET /admin (عربية RTL، بلا مكتبات خارجية)
+// تستعمل نقاط /api/auth/login و/api/admin الموجودة كما هي.
+// ============================================================================
+const ADMIN_PAGE_HTML = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anime Striker — لوحة الأدمن</title>
+<style>
+:root{--bg:#0b0e14;--surface:#141926;--surface2:#1b2233;--border:#28324a;--text:#e8ecf4;--muted:#93a0b8;--accent:#e11d48;--accent2:#9333ea;--ok:#22c55e;--err:#ef4444}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;min-height:100vh}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:9px 16px;background:var(--surface2);color:var(--text);border:1px solid var(--border)}
+button:hover{border-color:var(--accent)}
+button.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;border:0;font-weight:700}
+button.danger{background:transparent;color:var(--err);border-color:var(--err)}
+button.small{padding:5px 10px;font-size:13px;border-radius:8px}
+input,select,textarea{font:inherit;width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);border-color:transparent}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
+header{position:sticky;top:0;z-index:10;background:rgba(11,14,20,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);padding:12px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header h1{font-size:18px;font-weight:800}
+header .sp{flex:1}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1}
+.row>.fixed{flex:0 0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.work{display:flex;gap:12px;align-items:flex-start}
+.work img{width:56px;height:80px;object-fit:cover;border-radius:8px;background:var(--surface2);flex:0 0 auto}
+.work h3{font-size:15px;margin-bottom:4px}
+.meta{font-size:12px;color:var(--muted);line-height:1.7}
+.badge{display:inline-block;background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:1px 9px;font-size:11px;color:var(--muted)}
+.badge.on{color:var(--ok);border-color:var(--ok)}
+.ep{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:var(--surface)}
+.ep .num{font-weight:800;min-width:34px;text-align:center;background:var(--surface2);border-radius:8px;padding:6px 0}
+h2{font-size:17px;margin:18px 0 10px}
+h2:first-child{margin-top:0}
+details.player{border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:var(--surface)}
+details.player summary{cursor:pointer;padding:11px 14px;font-weight:700;list-style:none;display:flex;gap:8px;align-items:center}
+details.player summary::-webkit-details-marker{display:none}
+details.player .body{padding:0 14px 14px}
+.qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0 12px}
+#toast{position:fixed;bottom:18px;right:18px;left:18px;max-width:520px;margin:auto;z-index:50;display:none;padding:13px 16px;border-radius:12px;font-weight:700;text-align:center}
+#toast.ok{display:block;background:#14532d;color:#dcfce7;border:1px solid var(--ok)}
+#toast.err{display:block;background:#450a0a;color:#fee2e2;border:1px solid var(--err)}
+.login{max-width:400px;margin:8vh auto;padding:0 16px}
+.hidden{display:none!important}
+.check{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:14px;color:var(--text)}
+.check input{width:auto}
+@media(max-width:640px){main{padding:12px}header h1{font-size:16px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Anime Striker — لوحة الأدمن</h1>
+  <span class="badge" id="who"></span>
+  <div class="sp"></div>
+  <button id="logoutBtn" class="hidden">تسجيل الخروج</button>
+</header>
+
+<div id="loginView" class="login hidden">
+  <div class="card">
+    <h2>تسجيل دخول الأدمن</h2>
+    <label>البريد الإلكتروني</label>
+    <input id="loginEmail" type="email" autocomplete="username" dir="ltr">
+    <label>كلمة المرور</label>
+    <input id="loginPass" type="password" autocomplete="current-password">
+    <div style="height:16px"></div>
+    <button id="loginBtn" class="primary" style="width:100%">دخول</button>
+  </div>
+</div>
+
+<main id="appView" class="hidden">
+  <section id="worksView">
+    <div class="row">
+      <input id="workSearch" placeholder="ابحث عن عمل بالعنوان العربي أو الإنجليزي...">
+      <button id="newWorkBtn" class="primary fixed">عمل جديد</button>
+    </div>
+    <div style="height:14px"></div>
+    <div id="worksGrid" class="grid"></div>
+    <p id="worksEmpty" class="meta hidden">لا أعمال مطابقة.</p>
+  </section>
+
+  <section id="workFormView" class="hidden">
+    <div class="card">
+      <h2 id="workFormTitle">عمل جديد</h2>
+      <label>العنوان العربي *</label><input id="wfTitleAr">
+      <label>العنوان الإنجليزي</label><input id="wfTitleEn" dir="ltr">
+      <div class="row">
+        <div><label>النوع</label>
+          <select id="wfType">
+            <option value="anime">أنمي</option>
+            <option value="series">مسلسل</option>
+            <option value="movie">فيلم</option>
+          </select></div>
+        <div><label>السنة</label><input id="wfYear" type="number" dir="ltr"></div>
+      </div>
+      <label>القصة</label><textarea id="wfOverview" rows="4"></textarea>
+      <label>رابط الملصق</label><input id="wfPoster" dir="ltr">
+      <label>رابط البانر</label><input id="wfBanner" dir="ltr">
+      <label>الأنواع (افصل بفاصلة)</label><input id="wfGenres">
+      <label class="check"><input type="checkbox" id="wfOngoing"> مستمر (غير مكتمل)</label>
+      <label class="check"><input type="checkbox" id="wfUpcoming"> قادم قريباً</label>
+      <label class="check"><input type="checkbox" id="wfFeatured"> مميز</label>
+      <label class="check"><input type="checkbox" id="wfDubbed"> مدبلج</label>
+      <div style="height:16px"></div>
+      <div class="row">
+        <button id="workSaveBtn" class="primary">حفظ العمل</button>
+        <button id="workCancelBtn">إلغاء</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="episodesView" class="hidden">
+    <div class="row">
+      <button id="backWorksBtn" class="fixed">رجوع للأعمال</button>
+      <h2 id="episodesTitle" style="flex:1;margin:0"></h2>
+      <button id="newEpBtn" class="primary fixed">حلقة جديدة</button>
+    </div>
+    <div style="height:14px"></div>
+    <div id="episodesList"></div>
+  </section>
+
+  <section id="epFormView" class="hidden">
+    <div class="card">
+      <h2 id="epFormTitle">حلقة جديدة</h2>
+      <div class="row">
+        <div><label>الموسم</label><input id="efSeason" type="number" min="1" dir="ltr"></div>
+        <div><label>رقم الحلقة</label><input id="efNumber" type="number" min="1" dir="ltr"></div>
+        <div><label>المدة (دقيقة)</label><input id="efDuration" type="number" dir="ltr"></div>
+      </div>
+      <label>العنوان</label><input id="efTitle">
+      <label class="check"><input type="checkbox" id="efIsNew"> حلقة جديدة (شارة)</label>
+      <div style="height:16px"></div>
+      <div class="row">
+        <button id="epSaveBtn" class="primary">حفظ الحلقة</button>
+        <button id="epCancelBtn">إلغاء</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="serversView" class="hidden">
+    <div class="row">
+      <button id="backEpsBtn" class="fixed">رجوع للحلقات</button>
+      <h2 id="serversTitle" style="flex:1;margin:0"></h2>
+      <button id="serversSaveBtn" class="primary fixed">حفظ السيرفرات</button>
+    </div>
+    <div style="height:12px"></div>
+    <input id="playerSearch" placeholder="ابحث عن مشغّل بالاسم...">
+    <p class="meta" style="margin:10px 0">خانات المشغلات الـ103: رابط مشاهدة ورابط تحميل وخانات جودات التحميل لكل مشغل. الخوادم اليدوية وخانتا uqload وDoodStream من التطبيق تبقى كما هي ولا تُمس.</p>
+    <div id="playersList"></div>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+var PLAYER_IDS = __PLAYER_IDS__;
+var QUALITIES = ['1080p','720p','480p','360p','320p','240p'];
+var token = localStorage.getItem('anime_striker_admin_token') || '';
+var works = [];
+var currentWork = null;
+var editingWorkId = null;
+var editingEpId = null;
+var currentEp = null;
+var slotState = {};
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+var toastTimer = null;
+function toast(msg, ok){
+  var t = $('toast');
+  t.textContent = msg;
+  t.className = ok ? 'ok' : 'err';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ t.className = ''; t.style.display = 'none'; }, 4200);
+  t.style.display = 'block';
+}
+function show(view){
+  ['loginView','appView'].forEach(function(v){ $(v).classList.toggle('hidden', v !== view); });
+  $('logoutBtn').classList.toggle('hidden', view !== 'appView');
+}
+function showSection(id){
+  ['worksView','workFormView','episodesView','epFormView','serversView'].forEach(function(s){
+    $(s).classList.toggle('hidden', s !== id);
+  });
+  window.scrollTo(0, 0);
+}
+function forceLogin(msg){
+  token = '';
+  localStorage.removeItem('anime_striker_admin_token');
+  $('who').textContent = '';
+  show('loginView');
+  if (msg) toast(msg, false);
+}
+function api(method, path, body){
+  var opts = { method: method, headers: { 'Content-Type': 'application/json' } };
+  if (token) opts.headers['Authorization'] = 'Bearer ' + token;
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  return fetch(path, opts).then(function(res){
+    return res.json().catch(function(){ return {}; }).then(function(data){
+      if (res.status === 401) { forceLogin('انتهت الجلسة، سجّل الدخول مجدداً'); throw new Error('unauthorized'); }
+      if (!res.ok) throw new Error(data.error || ('خطأ ' + res.status));
+      return data;
+    });
+  });
+}
+function typeLabel(t){ return t === 'movie' ? 'فيلم' : (t === 'series' ? 'مسلسل' : 'أنمي'); }
+
+function loadWorks(){
+  var q = $('workSearch').value.trim();
+  var path = '/api/admin/works' + (q ? '?q=' + encodeURIComponent(q) : '');
+  return api('GET', path).then(function(data){
+    works = data.items || [];
+    renderWorks();
+  }).catch(function(e){ if (e.message !== 'unauthorized') toast(e.message, false); });
+}
+function renderWorks(){
+  var grid = $('worksGrid');
+  $('worksEmpty').classList.toggle('hidden', works.length > 0);
+  grid.innerHTML = works.map(function(w){
+    var status = w.isUpcoming ? 'قادم' : (w.isOngoing ? 'مستمر' : 'مكتمل');
+    return '<div class="card work">' +
+      (w.posterUrl ? '<img src="' + esc(w.posterUrl) + '" alt="">' : '<img alt="">') +
+      '<div style="flex:1;min-width:0">' +
+      '<h3>' + esc(w.titleAr) + '</h3>' +
+      '<div class="meta">' + esc(w.titleEn || '') + '<br>' +
+      typeLabel(w.type) + ' · ' + esc(w.year || '') + ' · ' + status + '<br>' +
+      'الحلقات: ' + (w.episodesCount || 0) + ' · السيرفرات: ' + (w.serversCount || 0) + '</div>' +
+      '<div class="row" style="margin-top:10px">' +
+      '<button class="small primary" data-act="eps" data-id="' + esc(w.id) + '">الحلقات</button>' +
+      '<button class="small" data-act="edit" data-id="' + esc(w.id) + '">تعديل</button>' +
+      '<button class="small danger" data-act="del" data-id="' + esc(w.id) + '">حذف</button>' +
+      '</div></div></div>';
+  }).join('');
+}
+$('worksGrid').addEventListener('click', function(ev){
+  var btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  var id = btn.getAttribute('data-id');
+  var act = btn.getAttribute('data-act');
+  if (act === 'eps') openWork(id);
+  else if (act === 'edit') openWorkForm(works.filter(function(w){ return w.id === id; })[0]);
+  else if (act === 'del') {
+    var w = works.filter(function(x){ return x.id === id; })[0];
+    if (!confirm('حذف العمل «' + (w ? w.titleAr : id) + '» نهائياً مع حلقاته؟')) return;
+    api('DELETE', '/api/admin/works/' + encodeURIComponent(id)).then(function(){
+      toast('حُذف العمل', true); loadWorks();
+    }).catch(function(e){ if (e.message !== 'unauthorized') toast(e.message, false); });
+  }
+});
+var searchTimer = null;
+$('workSearch').addEventListener('input', function(){
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadWorks, 300);
+});
+
+function openWorkForm(w){
+  editingWorkId = w ? w.id : null;
+  $('workFormTitle').textContent = w ? 'تعديل عمل' : 'عمل جديد';
+  $('wfTitleAr').value = w ? (w.titleAr || '') : '';
+  $('wfTitleEn').value = w ? (w.titleEn || '') : '';
+  $('wfType').value = w ? (w.type || 'anime') : 'anime';
+  $('wfYear').value = w ? (w.year || '') : new Date().getFullYear();
+  $('wfOverview').value = w ? (w.overviewAr || '') : '';
+  $('wfPoster').value = w ? (w.posterUrl || '') : '';
+  $('wfBanner').value = w ? (w.bannerUrl || '') : '';
+  $('wfGenres').value = w && w.genres ? w.genres.join('، ') : '';
+  $('wfOngoing').checked = w ? Boolean(w.isOngoing) : true;
+  $('wfUpcoming').checked = w ? Boolean(w.isUpcoming) : false;
+  $('wfFeatured').checked = w ? Boolean(w.isFeatured) : false;
+  $('wfDubbed').checked = w ? Boolean(w.isDubbed) : false;
+  showSection('workFormView');
+}
+$('newWorkBtn').addEventListener('click', function(){ openWorkForm(null); });
+$('workCancelBtn').addEventListener('click', function(){ showSection('worksView'); });
+$('workSaveBtn').addEventListener('click', function(){
+  var body = {
+    titleAr: $('wfTitleAr').value.trim(),
+    titleEn: $('wfTitleEn').value.trim(),
+    type: $('wfType').value,
+    year: Number($('wfYear').value) || new Date().getFullYear(),
+    overviewAr: $('wfOverview').value.trim(),
+    posterUrl: $('wfPoster').value.trim(),
+    bannerUrl: $('wfBanner').value.trim(),
+    genres: $('wfGenres').value.split(/[،,]/).map(function(g){ return g.trim(); }).filter(Boolean),
+    isOngoing: $('wfOngoing').checked,
+    isUpcoming: $('wfUpcoming').checked,
+    isFeatured: $('wfFeatured').checked,
+    isDubbed: $('wfDubbed').checked
+  };
+  if (!body.titleAr) { toast('العنوان العربي مطلوب', false); return; }
+  var req = editingWorkId
+    ? api('PUT', '/api/admin/works/' + encodeURIComponent(editingWorkId), body)
+    : api('POST', '/api/admin/works', body);
+  req.then(function(){
+    toast('حُفظ العمل', true);
+    showSection('worksView');
+    loadWorks();
+  }).catch(function(e){ if (e.message !== 'unauthorized') toast(e.message, false); });
+});
+
+function openWork(id){
+  return api('GET', '/api/admin/works/' + encodeURIComponent(id)).then(function(data){
+    currentWork = data.work;
+    renderEpisodes();
+    showSection('episodesView');
+  }).catch(function(e){ if (e.message !== 'unauthorized') toast(e.message, false); });
+}
+function sortedEpisodes(){
+  return (currentWork.episodes || []).slice().sort(function(a, b){
+    return (Number(a.seasonNumber || 1) - Number(b.seasonNumber || 1)) ||
+           (Number(a.number || 0) - Number(b.number || 0));
+  });
+}
+function renderEpisodes(){
+  $('episodesTitle').textContent = 'حلقات: ' + currentWork.titleAr;
+  var eps = sortedEpisodes();
+  if (!eps.length) {
+    $('episodesList').innerHTML = '<p class="meta">لا حلقات بعد. أضف أول حلقة.</p>';
+    return;
+  }
+  var html = '';
+  var lastSeason = null;
+  eps.forEach(function(ep){
+    var season = Number(ep.seasonNumber || 1);
+    if (season !== lastSeason) {
+      html += '<h2>الموسم ' + season + '</h2>';
+      lastSeason = season;
+    }
+    var srvCount = (ep.servers || []).length;
+    html += '<div class="ep"><div class="num">' + esc(ep.number) + '</div>' +
+      '<div style="flex:1;min-width:0"><div>' + esc(ep.titleAr || ('الحلقة ' + ep.number)) +
+      (ep.isNew ? ' <span class="badge on">جديدة</span>' : '') + '</div>' +
+      '<div class="meta">السيرفرات: ' + srvCount + '</div></div>' +
+      '<button class="small primary" data-epact="servers" data-id="' + esc(ep.id) + '">السيرفرات</button>' +
+      '<button class="small" data-epact="edit" data-id="' + esc(ep.id) + '">تعديل</button>' +
+      '<button class="small danger" data-epact="del" data-id="' + esc(ep.id) + '">حذف</button></div>';
+  });
+  $('episodesList').innerHTML = html;
+}
+$('episodesList').addEventListener('click', function(ev){
+  var btn = ev.target.closest('button[data-epact]');
+  if (!btn) return;
+  var id = btn.getAttribute('data-id');
+  var ep = (currentWork.episodes || []).filter(function(e){ return e.id === id; })[0];
+  if (!ep) return;
+  var act = btn.getAttribute('data-epact');
+  if (act === 'servers') openServers(ep);
+  else if (act === 'edit') openEpForm(ep);
+  else if (act === 'del') {
+    if (!confirm('حذف الحلقة ' + ep.number + ' نهائياً؟')) return;
+    api('DELETE', '/api/admin/works/' + encodeURIComponent(currentWork.id) +
+        '/episodes/' + encodeURIComponent(id)).then(function(){
+      toast('حُذفت الحلقة', true);
+      openWork(currentWork.id);
+    }).catch(function(e){ if (e.message !== 'unauthorized') toast(e.message, false); });
+  }
+});
+$('backWorksBtn').addEventListener('click', function(){ showSection('worksView'); loadWorks(); });
+
+function openEpForm(ep){
+  editingEpId = ep ? ep.id : null;
+  var eps = currentWork.episodes || [];
+  var nextNumber = eps.reduce(function(m, e){ return Math.max(m, Number(e.number || 0)); }, 0) + 1;
+  $('epFormTitle').textContent = ep ? 'تعديل حلقة' : 'حلقة جديدة';
+  $('efSeason').value = ep ? (ep.seasonNumber || 1) : 1;
+  $('efNumber').value = ep ? ep.number : nextNumber;
+  $('efDuration').value = ep ? (ep.durationMin || 24) : 24;
+  $('efTitle').value = ep ? (ep.titleAr || '') : '';
+  $('efIsNew').checked = ep ? Boolean(ep.isNew) : false;
+  showSection('epFormView');
+}
+$('newEpBtn').addEventListener('click', function(){ openEpForm(null); });
+$('epCancelBtn').addEventListener('click', function(){ showSection('episodesView'); });
+$('epSaveBtn').addEventListener('click', function(){
+  var body = {
+    seasonNumber: Number($('efSeason').value) || 1,
+    number: Number($('efNumber').value) || 1,
+    durationMin: Number($('efDuration').value) || 24,
+    titleAr: $('efTitle').value.trim() || ('الحلقة ' + (Number($('efNumber').value) || 1)),
+    isNew: $('efIsNew').checked
+  };
+  var base = '/api/admin/works/' + encodeURIComponent(currentWork.id) + '/episodes';
+  var req = editingEpId
+    ? api('PUT', base + '/' + encodeURIComponent(editingEpId), body)
+    : api('POST', base, body);
+  req.then(function(){
+    toast('حُفظت الحلقة', true);
+    openWork(currentWork.id);
+  }).catch(function(e){ if (e.message !== 'unauthorized') toast(e.message, false); });
+});
+
+function openServers(ep){
+  currentEp = ep;
+  slotState = {};
+  var playerUrls = ep.playerUrls || {};
+  var downloadUrls = ep.downloadUrls || {};
+  PLAYER_IDS.forEach(function(pid){
+    slotState[pid] = {
+      watch: playerUrls[pid] || '',
+      download: downloadUrls[pid] || '',
+      qualities: {},
+      referers: {},
+      embed: null
+    };
+    QUALITIES.forEach(function(q){ slotState[pid].qualities[q] = ''; });
+  });
+  (ep.servers || []).forEach(function(s){
+    var st = slotState[s.playerId];
+    if (!st) return;
+    if (s.referer) {
+      if (!st.referers.base) st.referers.base = s.referer;
+      if (QUALITIES.indexOf(s.quality) >= 0) st.referers[s.quality] = s.referer;
+    }
+    if (st.embed === null && s.id === s.playerId) st.embed = Boolean(s.isWebEmbed);
+    if (!st.watch && s.url && (s.id === s.playerId || s.downloadUrl !== s.url)) st.watch = s.url;
+    if (s.id === s.playerId && s.downloadUrl && !st.download) st.download = s.downloadUrl;
+    var watchOnly = s.id === s.playerId ||
+      (!s.downloadUrl && s.url === st.watch);
+    if (!watchOnly && QUALITIES.indexOf(s.quality) >= 0) {
+      st.qualities[s.quality] = s.downloadUrl || s.url || '';
+    }
+  });
+  $('serversTitle').textContent = 'سيرفرات الحلقة ' + ep.number + ' — ' + currentWork.titleAr;
+  $('playerSearch').value = '';
+  renderPlayers('');
+  showSection('serversView');
+}
+function slotFilled(pid){
+  var st = slotState[pid];
+  if (st.watch.trim() || st.download.trim()) return true;
+  return QUALITIES.some(function(q){ return st.qualities[q].trim(); });
+}
+function renderPlayers(query){
+  var q = query.trim().toLowerCase();
+  var list = PLAYER_IDS.filter(function(pid){ return !q || pid.toLowerCase().indexOf(q) >= 0; });
+  $('playersList').innerHTML = list.map(function(pid, i){
+    var st = slotState[pid];
+    var filled = slotFilled(pid);
+    return '<details class="player" data-pid="' + esc(pid) + '">' +
+      '<summary><span class="meta">' + (i + 1) + '</span> ' + esc(pid) +
+      (filled ? ' <span class="badge on">فيه روابط</span>' : '') + '</summary>' +
+      '<div class="body">' +
+      '<label>رابط المشاهدة</label>' +
+      '<input dir="ltr" data-field="watch" value="' + esc(st.watch) + '">' +
+      '<label>رابط التحميل</label>' +
+      '<input dir="ltr" data-field="download" value="' + esc(st.download) + '">' +
+      '<div class="qgrid">' + QUALITIES.map(function(qu){
+        return '<div><label>تحميل ' + qu + '</label>' +
+          '<input dir="ltr" data-field="q:' + qu + '" value="' + esc(st.qualities[qu]) + '"></div>';
+      }).join('') + '</div>' +
+      '</div></details>';
+  }).join('') || '<p class="meta">لا مشغّل مطابق.</p>';
+}
+$('playersList').addEventListener('input', function(ev){
+  var input = ev.target.closest('input[data-field]');
+  if (!input) return;
+  var details = input.closest('details[data-pid]');
+  var pid = details.getAttribute('data-pid');
+  var field = input.getAttribute('data-field');
+  if (field === 'watch') slotState[pid].watch = input.value;
+  else if (field === 'download') slotState[pid].download = input.value;
+  else if (field.indexOf('q:') === 0) slotState[pid].qualities[field.slice(2)] = input.value;
+});
+var playerSearchTimer = null;
+$('playerSearch').addEventListener('input', function(){
+  clearTimeout(playerSearchTimer);
+  var v = $('playerSearch').value;
+  playerSearchTimer = setTimeout(function(){ renderPlayers(v); }, 200);
+});
+$('backEpsBtn').addEventListener('click', function(){ showSection('episodesView'); });
+$('serversSaveBtn').addEventListener('click', function(){
+  var playerUrls = {};
+  var downloadUrls = {};
+  var managed = {};
+  PLAYER_IDS.forEach(function(pid){ managed[pid] = true; });
+  var servers = (currentEp.servers || []).filter(function(s){
+    return !s.playerId || !managed[s.playerId];
+  }).map(function(s){
+    return {
+      id: s.id, name: s.name, quality: s.quality, url: s.url,
+      playerId: s.playerId || '', downloadUrl: s.downloadUrl || '',
+      isWebEmbed: Boolean(s.isWebEmbed), referer: s.referer || ''
+    };
+  });
+  PLAYER_IDS.forEach(function(pid){
+    var st = slotState[pid];
+    var watch = st.watch.trim();
+    var download = st.download.trim();
+    if (watch) playerUrls[pid] = watch;
+    if (download) downloadUrls[pid] = download;
+    var made = 0;
+    QUALITIES.forEach(function(q){
+      var url = st.qualities[q].trim();
+      if (!url) return;
+      servers.push({
+        id: pid + '_' + q,
+        name: pid,
+        quality: q,
+        url: watch || url,
+        playerId: pid,
+        downloadUrl: url,
+        isWebEmbed: Boolean(watch),
+        referer: st.referers[q] || st.referers.base || ''
+      });
+      made++;
+    });
+    if ((watch || download) && made === 0) {
+      servers.push({
+        id: pid,
+        name: pid,
+        quality: 'auto',
+        url: watch || download,
+        playerId: pid,
+        downloadUrl: download,
+        isWebEmbed: st.embed === null ? false : st.embed,
+        referer: st.referers.base || ''
+      });
+    }
+  });
+  var path = '/api/admin/works/' + encodeURIComponent(currentWork.id) +
+             '/episodes/' + encodeURIComponent(currentEp.id);
+  api('PUT', path, { playerUrls: playerUrls, downloadUrls: downloadUrls, servers: servers })
+    .then(function(data){
+      currentEp = data.episode || currentEp;
+      var idx = (currentWork.episodes || []).findIndex(function(e){ return e.id === currentEp.id; });
+      if (idx >= 0) currentWork.episodes[idx] = currentEp;
+      toast('حُفظت السيرفرات', true);
+      openServers(currentEp);
+    })
+    .catch(function(e){ if (e.message !== 'unauthorized') toast(e.message, false); });
+});
+
+$('loginBtn').addEventListener('click', function(){
+  var email = $('loginEmail').value.trim();
+  var password = $('loginPass').value;
+  if (!email || !password) { toast('أدخل البريد وكلمة المرور', false); return; }
+  fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email, password: password })
+  }).then(function(res){
+    return res.json().catch(function(){ return {}; }).then(function(data){
+      if (!res.ok) throw new Error(data.error || 'فشل تسجيل الدخول');
+      if (!data.user || data.user.role !== 'admin') {
+        throw new Error('هذا الحساب ليس أدمن');
+      }
+      token = data.token;
+      localStorage.setItem('anime_striker_admin_token', token);
+      $('loginPass').value = '';
+      $('who').textContent = data.user.email || email;
+      show('appView');
+      showSection('worksView');
+      loadWorks();
+      toast('أهلاً بك', true);
+    });
+  }).catch(function(e){ toast(e.message, false); });
+});
+$('loginPass').addEventListener('keydown', function(ev){
+  if (ev.key === 'Enter') $('loginBtn').click();
+});
+$('logoutBtn').addEventListener('click', function(){
+  var done = function(){ forceLogin(''); toast('سُجّل الخروج', true); };
+  if (!token) { done(); return; }
+  api('POST', '/api/auth/logout', {}).then(done).catch(done);
+});
+
+if (token) {
+  api('GET', '/api/auth/me').then(function(data){
+    if (!data.user || data.user.role !== 'admin') { forceLogin('هذا الحساب ليس أدمن'); return; }
+    $('who').textContent = data.user.email || '';
+    show('appView');
+    showSection('worksView');
+    loadWorks();
+  }).catch(function(){ /* forceLogin already handled 401 */ });
+} else {
+  show('loginView');
+}
+</script>
+</body>
+</html>`.replace('__PLAYER_IDS__', JSON.stringify(PLAYER_IDS));
+
+app.get('/admin', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(ADMIN_PAGE_HTML);
+});
+
 app.get('/', (_req, res) => {
   res.json({
     service: 'Anivio Backend API',
@@ -4204,7 +4798,7 @@ app.post('/api/admin/works/:workId/episodes', requireAdmin, (req, res) => {
 
   recordAudit(req.user, 'episode.create', 'episode', ep.id, { workId: work.id, number: ep.number });
   saveDb();
-  res.status(201).json({ episode: ep, episodeIndex });
+  res.status(201).json({ episode: ep, episodeIndex: epIndex });
 });
 
 app.put('/api/admin/works/:workId/episodes/:episodeId', requireAdmin, (req, res) => {
