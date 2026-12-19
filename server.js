@@ -189,6 +189,11 @@ function rateLimit(maxRequests = 30, windowMs = 60000) {
   return (req, res, next) => {
     const key = `${req.ip || 'unknown'}:${req.path}`;
     const now = Date.now();
+    if (rateBuckets.size > 5000) {
+      for (const [k, v] of rateBuckets.entries()) {
+        if (now > v.resetAt) rateBuckets.delete(k);
+      }
+    }
     const entry = rateBuckets.get(key) || { count: 0, resetAt: now + windowMs };
     if (now > entry.resetAt) {
       entry.count = 0;
@@ -632,8 +637,8 @@ function createInitialDb() {
   return {
     meta: {
       appName: 'Anivio',
-      apiVersion: '8.7.0',
-      appVersion: '1.2.0',
+      apiVersion: '8.8.0',
+      appVersion: APP_UPDATE_CONFIG.latest_version,
       createdAt: now,
       updatedAt: now,
     },
@@ -641,7 +646,7 @@ function createInitialDb() {
       maintenanceMode: false,
       maintenanceMessage: 'التطبيق قيد الصيانة حالياً، سنعود قريباً.',
       minAppVersion: '1.2.0',
-      latestAppVersion: '1.2.0',
+      latestAppVersion: APP_UPDATE_CONFIG.latest_version,
       forceUpdate: false,
       updateUrl: '',
       features: {
@@ -667,32 +672,63 @@ function ensureDir(dirPath) {
   if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
 }
 
+function ensureUser(u) {
+  if (!u || typeof u !== 'object') return u;
+  if (typeof u.isPrivate !== 'boolean') u.isPrivate = false;
+  if (!Array.isArray(u.blockedUsers)) u.blockedUsers = [];
+  if (!Array.isArray(u.followers)) u.followers = [];
+  if (!Array.isArray(u.following)) u.following = [];
+  if (!Array.isArray(u.favorites)) u.favorites = [];
+  if (!Array.isArray(u.likes)) u.likes = [];
+  if (!Array.isArray(u.recommendations)) u.recommendations = [];
+  if (!Array.isArray(u.watchHistory)) u.watchHistory = [];
+  if (!Array.isArray(u.customLists)) u.customLists = [];
+  if (!Array.isArray(u.downloads)) u.downloads = [];
+  if (!Array.isArray(u.notifications)) u.notifications = [];
+  if (!u.ratings || typeof u.ratings !== 'object') u.ratings = {};
+  return u;
+}
+
+function normalizeDbObject(parsed) {
+  const defaults = createInitialDb();
+  const merged = {
+    ...defaults,
+    ...(parsed || {}),
+    meta: { ...defaults.meta, ...(parsed?.meta || {}), appVersion: APP_UPDATE_CONFIG.latest_version },
+    appConfig: {
+      ...defaults.appConfig,
+      ...(parsed?.appConfig || {}),
+      latestAppVersion: parsed?.appConfig?.latestAppVersion || APP_UPDATE_CONFIG.latest_version,
+      features: { ...defaults.appConfig.features, ...(parsed?.appConfig?.features || {}) },
+    },
+    community: {
+      settings: { ...defaults.community.settings, ...(parsed?.community?.settings || {}) },
+      posts: Array.isArray(parsed?.community?.posts) ? parsed.community.posts : defaults.community.posts,
+      polls: Array.isArray(parsed?.community?.polls) ? parsed.community.polls : defaults.community.polls,
+    },
+    users: (Array.isArray(parsed?.users) ? parsed.users : defaults.users).map(ensureUser),
+    works: Array.isArray(parsed?.works) ? parsed.works : defaults.works,
+    commentsByKey: (parsed?.commentsByKey && typeof parsed.commentsByKey === 'object') ? parsed.commentsByKey : defaults.commentsByKey,
+    revokedTokens: Array.isArray(parsed?.revokedTokens) ? parsed.revokedTokens : [],
+    broadcastLogs: Array.isArray(parsed?.broadcastLogs) ? parsed.broadcastLogs : [],
+    reports: Array.isArray(parsed?.reports) ? parsed.reports : [],
+    auditLogs: Array.isArray(parsed?.auditLogs) ? parsed.auditLogs : [],
+    passwordResets: Array.isArray(parsed?.passwordResets) ? parsed.passwordResets : [],
+  };
+  return merged;
+}
+
 function loadDb() {
   try {
     if (fs.existsSync(DB_FILE)) {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
       const parsed = JSON.parse(raw);
-      const defaults = createInitialDb();
-      return {
-        ...defaults,
-        ...parsed,
-        meta: { ...defaults.meta, ...(parsed.meta || {}) },
-        appConfig: { ...defaults.appConfig, ...(parsed.appConfig || {}) },
-        community: {
-          settings: { ...defaults.community.settings, ...(parsed.community?.settings || {}) },
-          posts: Array.isArray(parsed.community?.posts) ? parsed.community.posts : defaults.community.posts,
-          polls: Array.isArray(parsed.community?.polls) ? parsed.community.polls : defaults.community.polls,
-        },
-        broadcastLogs: Array.isArray(parsed.broadcastLogs) ? parsed.broadcastLogs : [],
-        reports: Array.isArray(parsed.reports) ? parsed.reports : [],
-        auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
-        passwordResets: Array.isArray(parsed.passwordResets) ? parsed.passwordResets : [],
-      };
+      return normalizeDbObject(parsed);
     }
   } catch (err) {
     console.error('[Anivio DB] Failed to load DB, initializing fresh:', err.message);
   }
-  const initial = createInitialDb();
+  const initial = normalizeDbObject(createInitialDb());
   persistDbSync(initial);
   return initial;
 }
@@ -868,6 +904,42 @@ async function syncFullStateToMongo(database = mongoDb) {
           updateOne: {
             filter: { _id: pl.id },
             update: { $set: { ...pl, _id: pl.id, deletedAt: pl.deletedAt || null } },
+            upsert: true,
+          },
+        })),
+        { ordered: false }
+      );
+    }
+    if ((db.reports || []).length > 0) {
+      await database.collection('reports').bulkWrite(
+        db.reports.map((rep) => ({
+          updateOne: {
+            filter: { _id: rep.id },
+            update: { $set: { ...rep, _id: rep.id, deletedAt: rep.deletedAt || null } },
+            upsert: true,
+          },
+        })),
+        { ordered: false }
+      );
+    }
+    if ((db.auditLogs || []).length > 0) {
+      await database.collection('audit_logs').bulkWrite(
+        db.auditLogs.slice(0, 500).map((log) => ({
+          updateOne: {
+            filter: { _id: log.id },
+            update: { $set: { ...log, _id: log.id, deletedAt: log.deletedAt || null } },
+            upsert: true,
+          },
+        })),
+        { ordered: false }
+      );
+    }
+    if ((db.broadcastLogs || []).length > 0) {
+      await database.collection('broadcast_logs').bulkWrite(
+        db.broadcastLogs.slice(0, 200).map((b) => ({
+          updateOne: {
+            filter: { _id: b.id },
+            update: { $set: { ...b, _id: b.id, deletedAt: b.deletedAt || null } },
             upsert: true,
           },
         })),
@@ -1069,7 +1141,9 @@ function sanitizeUrlMap(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
   const out = {};
   for (const [k, val] of Object.entries(v)) {
-    if (typeof val === 'string' && val.trim()) out[String(k)] = val.trim();
+    const key = String(k);
+    if (!isSafeKey(key)) continue;
+    if (typeof val === 'string' && val.trim()) out[key] = val.trim();
   }
   return out;
 }
@@ -1145,6 +1219,10 @@ function serializeComment(c, workKey, viewerUser = null) {
     isSpoiler: Boolean(c.isSpoiler),
     isAdmin: Boolean(c.isAdmin || author?.role === 'admin'),
     isMine: viewerUser ? c.userId === viewerUser.id : false,
+    isEdited: Boolean(c.isEdited),
+    editedAt: c.editedAt || null,
+    parentId: c.parentId || null,
+    replyToName: c.replyToName || null,
     userScore: authorScore,
   };
 }
@@ -1285,6 +1363,7 @@ function sanitizePublicUser(u) {
     coverPreset: u.coverPreset ?? 0,
     avatarColorValues: u.avatarColorValues || [0xFFE11D48, 0xFF9333EA],
     badge: u.badge || null,
+    isPrivate: Boolean(u.isPrivate),
     isOnline: online,
     joinedAt: u.joinedAt,
     joinedDate: u.joinedAt,
@@ -1321,6 +1400,8 @@ function sanitizeUser(u, viewerId = null) {
     lastLoginAt: u.lastLoginAt || u.lastSeenAt,
     lastLoginLabel: formatTimeAgoAr(u.lastLoginAt || u.lastSeenAt),
     isCurrentSession: viewerId ? u.id === viewerId : false,
+    isPrivate: Boolean(u.isPrivate),
+    blockedUsers: Array.isArray(u.blockedUsers) ? u.blockedUsers : [],
     preferences: u.preferences || { themeId: 'obsidian', accentId: 'crimson', fontScale: 0.80 },
     notificationSettings: u.notificationSettings || { episodes: true, system: true, community: true },
     watchHistoryCount: (u.watchHistory || []).length,
@@ -1598,8 +1679,7 @@ details.player .body{padding:0 14px 14px}
       <section id="workFormView" class="hidden">
         <div class="card">
           <h2 id="workFormTitle">إضافة عمل جديد كامل</h2>
-          <label>اسم العمل بالعربية *</label><input id="wfTitleAr" placeholder="مثال: سولو ليفلينغ: عرش الظلال">
-          <label>الاسم بالإنجليزية</label><input id="wfTitleEn" dir="ltr" placeholder="Solo Leveling">
+          <label>اسم العمل *</label><input id="wfTitle" dir="auto" placeholder="مثال: سولو ليفلينغ أو Solo Leveling">
           <label>قصة العمل والملخص الكامل *</label><textarea id="wfOverview" rows="4" placeholder="اكتب قصة العمل وتفاصيله التي ستظهر للمستخدم..."></textarea>
           <label>نوع العمل</label>
           <div class="chips" id="wfTypeChips">
@@ -1679,7 +1759,7 @@ details.player .body{padding:0 14px 14px}
         <div style="height:12px"></div>
         <div class="card">
           <h2 id="manualTitle">سيرفرات المشاهدة اليدوية (0)</h2>
-          <p class="meta" style="margin-bottom:10px">خوادم خارج خانات المشغلات الـ105؛ تبقى كما هي عند حفظ الخانات.</p>
+          <p class="meta" style="margin-bottom:10px">خوادم خارج خانات المشغلات الـ111؛ تبقى كما هي عند حفظ الخانات.</p>
           <div id="manualList"></div>
           <h3 class="sec">إضافة سيرفر جديد للحلقة</h3>
           <div class="row">
@@ -1693,7 +1773,7 @@ details.player .body{padding:0 14px 14px}
           <div style="height:12px"></div>
           <button id="msAddBtn" class="primary">إضافة السيرفر</button>
         </div>
-        <h2>خانات المشغلات والمولدات (105) بجوداتها</h2>
+        <h2 id="playersHeading">خانات المشغلات والمولدات (111) بجوداتها</h2>
         <input id="playerSearch" placeholder="ابحث عن مشغّل بالاسم أو المعرّف...">
         <p class="meta" style="margin:10px 0">لكل مشغل: رابط مشاهدة ورابط تحميل ومشاهدة وتحميل لكل جودة 1080p–240p. الرابط الموضوع في خانة جودة يولّد تلك الجودة بالضبط عند اختيارها.</p>
         <div id="playersList"></div>
@@ -1715,6 +1795,7 @@ details.player .body{padding:0 14px 14px}
       <button data-sub="posts" class="active">المنشورات</button>
       <button data-sub="polls">التصويتات</button>
       <button data-sub="comments">التعليقات</button>
+      <button data-sub="reports">البلاغات</button>
       <button data-sub="settings">الإعدادات</button>
     </div>
 
@@ -1842,6 +1923,12 @@ details.player .body{padding:0 14px 14px}
         </div>
       </div>
     </div>
+
+    <div id="community-reports" class="hidden">
+      <div class="pills" id="reportFilters"></div>
+      <div class="pills" id="reportTypeFilters"></div>
+      <div id="reportsList"></div>
+    </div>
   </section>
 
   <!-- ===== الأعضاء ===== -->
@@ -1929,7 +2016,7 @@ details.player .body{padding:0 14px 14px}
     <div class="card"><h3 class="sec" style="margin-top:0">البذر</h3>
       <p class="meta">إضافة أعمال وحلقات وروابط دفعة واحدة بلصق JSON أو رفع ملف. الموجود يُحدَّث ولا يُكرَّر، والروابط تُدمج ما لم تفعّل الاستبدال.</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">خانات المشغلات والجودات</h3>
-      <p class="meta">لكل حلقة 105 خانات مشغلات (بما فيها uqload وDoodStream). ضع رابط المشاهدة والتحميل وروابط كل جودة 1080p–240p في خانة المشغل، وسيسبّق التطبيق مولدات الجودة التي يختارها المستخدم ويبدأ الأسرع. الخوادم اليدوية خارج الخانات لا تُمس عند الحفظ.</p></div>
+      <p class="meta">لكل حلقة 111 خانة مشغل (بما فيها uqload وDoodStream). ضع رابط المشاهدة والتحميل وروابط كل جودة 1080p–240p في خانة المشغل، وسيسبّق التطبيق مولدات الجودة التي يختارها المستخدم ويبدأ الأسرع. الخوادم اليدوية خارج الخانات لا تُمس عند الحفظ.</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">معنى الألوان</h3>
       <p class="meta">أزرق — تعديل أو فتح<br>أخضر — نشط / متصل / ردود<br>برتقالي — تحذير أو حرق أحداث<br>أحمر — حذف أو حظر (يطلب تأكيداً دائماً)</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">نصيحة</h3>
@@ -2067,12 +2154,13 @@ function showCommunitySub(sub){
   document.querySelectorAll('#communitySubtabs button').forEach(function(b){
     b.classList.toggle('active', b.getAttribute('data-sub') === sub);
   });
-  ['posts','polls','comments','settings'].forEach(function(s){
+  ['posts','polls','comments','reports','settings'].forEach(function(s){
     $('community-' + s).classList.toggle('hidden', s !== sub);
   });
   if (sub === 'posts') loadPosts();
   else if (sub === 'polls') loadPolls();
   else if (sub === 'comments') loadComments();
+  else if (sub === 'reports') loadReports();
   else if (sub === 'settings') loadCommunitySettings();
 }
 $('communitySubtabs').addEventListener('click', function(ev){
@@ -2130,7 +2218,7 @@ function loadOverview(){
     if (d.upcomingWorksCount) attn.push({ n: d.upcomingWorksCount, t: 'عمل بحالة «قريباً»',
       h: 'تأكد من نقلها للكتالوج عند صدورها', tab: 'content' });
     if (d.openReportsCount) attn.push({ n: d.openReportsCount, t: 'بلاغ مفتوح',
-      h: 'بلاغات بانتظار المراجعة', tab: 'community', sub: 'comments' });
+      h: 'بلاغات بانتظار المراجعة', tab: 'community', sub: 'reports' });
     if (d.maintenanceMode) attn.push({ n: '', t: 'وضع الصيانة مفعّل',
       h: 'التطبيق في وضع الصيانة حالياً', tab: 'overview' });
     $('ovAttnCount').textContent = attn.length ? String(attn.length) : '';
@@ -2231,8 +2319,8 @@ function renderWorks(){
     return '<div class="card work" style="' + (w.isFeatured ? 'border-color:var(--gold)' : '') + '">' +
       (w.posterUrl ? '<img src="' + esc(w.posterUrl) + '" alt="">' : '<img alt="">') +
       '<div style="flex:1;min-width:0">' +
-      '<h3>' + esc(w.titleAr) + '</h3>' +
-      '<div class="meta">' + esc(w.titleEn || '') + '<br>' +
+      '<h3>' + esc(w.titleAr || w.titleEn || '') + '</h3>' +
+      '<div class="meta">' + (w.titleEn && w.titleEn !== w.titleAr ? esc(w.titleEn) + '<br>' : '') +
       typeLabel(w.type) + ' • ' + esc(w.year || '') + ' • ★ ' + esc(w.rating || 0) + ' • ' + status + '</div>' +
       '<div style="margin:6px 0">' +
       '<span class="badge">' + (w.seasonsCount || 0) + ' موسم</span>' +
@@ -2289,7 +2377,7 @@ $('worksGrid').addEventListener('click', function(ev){
   else if (act === 'dubbed') quickToggle(w, 'dubbed',
     'عُيّن «' + w.titleAr + '» كمدبلج.', 'أُلغي وسم المدبلج عن «' + w.titleAr + '».');
   else if (act === 'del') {
-    if (!askConfirm('حذف «' + w.titleAr + '»؟\\nسيُحذف العمل مع كل مواسمه وحلقاته وسيرفراته (' +
+    if (!confirm('حذف «' + w.titleAr + '»؟\\nسيُحذف العمل مع كل مواسمه وحلقاته وسيرفراته (' +
         (w.episodesCount || 0) + ' حلقة) ولا يمكن التراجع عن الحذف.')) return;
     api('DELETE', '/api/admin/works/' + enc(id)).then(function(){
       toast('تم حذف «' + w.titleAr + '» من الكتالوج.', true);
@@ -2331,8 +2419,7 @@ function openWorkForm(w){
   editingWorkId = w ? w.id : null;
   $('workFormTitle').textContent = w ? 'تعديل العمل والقصة' : 'إضافة عمل جديد كامل';
   $('workSaveBtn').textContent = w ? 'حفظ التعديلات فوراً' : 'نشر العمل في التطبيق';
-  $('wfTitleAr').value = w ? (w.titleAr || '') : '';
-  $('wfTitleEn').value = w ? (w.titleEn || '') : '';
+  $('wfTitle').value = w ? (w.titleAr || w.titleEn || '') : '';
   $('wfOverview').value = w ? (w.overviewAr || '') : '';
   wfType = w ? (w.type || 'anime') : 'anime';
   renderTypeChips();
@@ -2358,14 +2445,15 @@ function openWorkForm(w){
 $('newWorkBtn').addEventListener('click', function(){ openWorkForm(null); });
 $('workCancelBtn').addEventListener('click', function(){ showSection('worksView'); });
 $('workSaveBtn').addEventListener('click', function(){
-  var titleAr = $('wfTitleAr').value.trim();
-  if (!titleAr) { toast('اسم العمل بالعربية مطلوب', false); return; }
+  var title = $('wfTitle').value.trim();
+  if (!title) { toast('اسم العمل مطلوب', false); return; }
   var rating = Number($('wfRating').value) || 0;
   rating = Math.max(0, Math.min(10, rating));
   var day = $('wfDay').value || null;
   var body = {
-    titleAr: titleAr,
-    titleEn: $('wfTitleEn').value.trim() || titleAr,
+    title: title,
+    titleAr: title,
+    titleEn: title,
     overviewAr: $('wfOverview').value.trim() || 'عمل مضاف من لوحة تحكم الإدارة.',
     type: wfType,
     year: Number($('wfYear').value) || new Date().getFullYear(),
@@ -2464,7 +2552,7 @@ $('episodesList').addEventListener('click', function(ev){
   if (sBtn) {
     var season = Number(sBtn.getAttribute('data-season'));
     if (sBtn.getAttribute('data-seasonact') === 'delete') {
-      if (!askConfirm('حذف الموسم ' + season + ' بكل حلقاته نهائياً؟')) return;
+      if (!confirm('حذف الموسم ' + season + ' بكل حلقاته نهائياً؟')) return;
       api('DELETE', '/api/admin/works/' + enc(currentWork.id) + '/seasons/' + season)
         .then(function(d){
           toast('حُذف الموسم (' + d.removed + ' حلقة).', true);
@@ -2492,7 +2580,7 @@ $('episodesList').addEventListener('click', function(ev){
   if (act === 'servers') openServers(ep);
   else if (act === 'edit') openEpForm(ep);
   else if (act === 'del') {
-    if (!askConfirm('حذف الحلقة؟\\nستُحذف هذه الحلقة مع سيرفراتها نهائياً.')) return;
+    if (!confirm('حذف الحلقة؟\\nستُحذف هذه الحلقة مع سيرفراتها نهائياً.')) return;
     api('DELETE', '/api/admin/works/' + enc(currentWork.id) + '/episodes/' + enc(id))
       .then(function(){
         toast('حُذفت الحلقة.', true);
@@ -2601,7 +2689,7 @@ $('scheduleUnscheduled').addEventListener('click', function(ev){
 });
 </script>
 <script>
-/* ===== خانات المشغلات الـ105 والسيرفرات اليدوية ===== */
+/* ===== خانات المشغلات الـ111 والسيرفرات اليدوية ===== */
 function openServers(ep){
   currentEp = ep;
   slotState = {};
@@ -2690,7 +2778,7 @@ $('manualList').addEventListener('click', function(ev){
   var s = manualServers[i];
   if (!s) return;
   if (b.getAttribute('data-manualact') === 'del') {
-    if (!askConfirm('حذف السيرفر اليدوي «' + (s.name || '') + '»؟ سيُحذف نهائياً عند حفظ الخانات.')) return;
+    if (!confirm('حذف السيرفر اليدوي «' + (s.name || '') + '»؟ سيُحذف نهائياً عند حفظ الخانات.')) return;
     manualServers.splice(i, 1);
     renderManualServers();
     toast('حُذف من القائمة، اضغط «حفظ الخانات» للتثبيت.', true);
@@ -2924,7 +3012,7 @@ $('postsList').addEventListener('click', function(ev){
   else if (act === 'replies') openReplies(p);
   else if (act === 'edit') openPostForm(p);
   else if (act === 'del') {
-    if (!askConfirm('حذف المنشور؟\\nسيُحذف «' + p.title + '» مع جميع ردوده نهائياً. ' +
+    if (!confirm('حذف المنشور؟\\nسيُحذف «' + p.title + '» مع جميع ردوده نهائياً. ' +
         'إن أردت إخفاءه فقط فاستخدم زر «إخفاء» بدلاً من الحذف.')) return;
     api('DELETE', '/api/admin/community/posts/' + enc(id)).then(function(){
       toast('تم حذف المنشور نهائياً.', true);
@@ -3026,6 +3114,7 @@ function loadReplies(){
 $('repliesList').addEventListener('click', function(ev){
   var b = ev.target.closest('button[data-replydel]');
   if (!b) return;
+  if (!confirm('حذف هذا الرد نهائياً؟')) return;
   api('DELETE', '/api/admin/community/posts/' + enc(currentPost.id) +
       '/replies/' + enc(b.getAttribute('data-replydel'))).then(function(){
     toast('حُذف الرد.', true);
@@ -3140,7 +3229,7 @@ $('pollsList').addEventListener('click', function(ev){
       loadPolls();
     }).catch(fail);
   } else if (act === 'delopt') {
-    if (!askConfirm('حذف هذا الخيار مع أصواته؟')) return;
+    if (!confirm('حذف هذا الخيار مع أصواته؟')) return;
     api('DELETE', base + '/options/' + enc(b.getAttribute('data-opt'))).then(function(){
       toast('حُذف الخيار.', true);
       loadPolls();
@@ -3148,14 +3237,14 @@ $('pollsList').addEventListener('click', function(ev){
   } else if (act === 'edit') {
     openPollForm(p);
   } else if (act === 'reset') {
-    if (!askConfirm('تصفير الأصوات؟\\nستُمسح كل أصوات «' + p.question + '» (' +
+    if (!confirm('تصفير الأصوات؟\\nستُمسح كل أصوات «' + p.question + '» (' +
         (p.totalVotes || 0) + ' صوت) ويبدأ العد من الصفر.')) return;
     api('POST', base + '/reset', {}).then(function(){
       toast('تم تصفير أصوات التصويت.', true);
       loadPolls();
     }).catch(fail);
   } else if (act === 'del') {
-    if (!askConfirm('حذف التصويت؟\\nسيُحذف «' + p.question + '» مع كل أصواته نهائياً.')) return;
+    if (!confirm('حذف التصويت؟\\nسيُحذف «' + p.question + '» مع كل أصواته نهائياً.')) return;
     api('DELETE', base).then(function(){
       toast('تم حذف التصويت.', true);
       loadPolls();
@@ -3304,7 +3393,7 @@ $('commentsList').addEventListener('click', function(ev){
       loadComments();
     }).catch(fail);
   } else {
-    if (!askConfirm('حذف التعليق؟\\nسيُحذف هذا التعليق نهائياً ولا يمكن التراجع.')) return;
+    if (!confirm('حذف التعليق؟\\nسيُحذف هذا التعليق نهائياً ولا يمكن التراجع.')) return;
     api('DELETE', base).then(function(){
       toast('تم حذف التعليق.', true);
       delete commentSelected[workKey + '|' + id];
@@ -3318,7 +3407,7 @@ $('commentBulkBtn').addEventListener('click', function(){
     return { workKey: parts[0], commentId: parts.slice(1).join('|') };
   });
   if (!items.length) return;
-  if (!askConfirm('حذف ' + items.length + ' تعليق محدد نهائياً؟')) return;
+  if (!confirm('حذف ' + items.length + ' تعليق محدد نهائياً؟')) return;
   api('POST', '/api/admin/comments/bulk-delete', { items: items }).then(function(d){
     toast('حُذف ' + d.deleted + ' تعليق.', true);
     commentSelected = {};
@@ -3359,10 +3448,100 @@ $('csSaveBtn').addEventListener('click', function(){
   }, 'تم حفظ الإعدادات وتطبيقها فوراً.');
 });
 $('csClearBannerBtn').addEventListener('click', function(){
+  if (!confirm('إزالة الإعلان المثبّت عن جميع الأعضاء؟')) return;
   api('PATCH', '/api/admin/community/settings', { clearBanner: true }).then(function(){
     $('csBanner').value = '';
     toast('تمت إزالة الإعلان المثبّت.', true);
   }).catch(fail);
+});
+
+var reports = [];
+var reportStatusFilter = 'open';
+var reportTypeFilter = 'all';
+var REPORT_STATUS_LABELS = { open: 'مفتوح', reviewing: 'قيد المراجعة', resolved: 'تم الحل', dismissed: 'مرفوض' };
+var REPORT_TYPE_LABELS = { server: 'سيرفر', post: 'منشور', comment: 'تعليق', work: 'عمل', profile: 'ملف شخصي', user: 'عضو', reply: 'رد', other: 'أخرى' };
+
+function renderReportFilters(){
+  pillsHtml($('reportFilters'), [
+    { id: 'open', label: 'مفتوحة' },
+    { id: 'reviewing', label: 'قيد المراجعة' },
+    { id: 'resolved', label: 'تم الحل' },
+    { id: 'dismissed', label: 'مرفوضة' },
+    { id: 'all', label: 'الكل' }
+  ], reportStatusFilter);
+  pillsHtml($('reportTypeFilters'), [
+    { id: 'all', label: 'كل الأنواع' },
+    { id: 'comment', label: 'تعليقات' },
+    { id: 'work', label: 'أعمال' },
+    { id: 'profile', label: 'ملفات شخصية' },
+    { id: 'post', label: 'منشورات' },
+    { id: 'server', label: 'سيرفرات' }
+  ], reportTypeFilter);
+}
+function loadReports(){
+  var path = '/api/admin/reports?status=' + enc(reportStatusFilter) + '&targetType=' + enc(reportTypeFilter);
+  return api('GET', path).then(function(d){
+    reports = d.reports || [];
+    renderReportFilters();
+    renderReports();
+  }).catch(fail);
+}
+function renderReports(){
+  if (!reports.length) {
+    $('reportsList').innerHTML = emptyHtml('لا توجد بلاغات مطابقة', 'كل البلاغات في هذا الفلتر تمت معالجتها.');
+    return;
+  }
+  $('reportsList').innerHTML = reports.map(function(r){
+    var stClass = r.status === 'open' ? 'err' : (r.status === 'reviewing' ? 'warn' : (r.status === 'resolved' ? 'on' : ''));
+    return '<div class="card">' +
+      '<div style="margin-bottom:6px">' +
+      '<span class="badge info">' + esc(REPORT_TYPE_LABELS[r.targetType] || r.targetType || '') + '</span>' +
+      '<span class="badge ' + stClass + '">' + esc(REPORT_STATUS_LABELS[r.status] || r.status || '') + '</span>' +
+      '<span class="meta">' + esc(r.createdAt || '') + ' • ' + esc(r.reporterName || '') + '</span></div>' +
+      '<div><strong>' + esc(r.reason || 'بلاغ') + '</strong>' +
+        (r.targetTitle ? ' — ' + esc(r.targetTitle) : '') + '</div>' +
+      (r.details ? '<p style="margin:6px 0">' + esc(r.details) + '</p>' : '') +
+      '<div class="meta">الهدف: ' + esc(r.targetId || '') +
+        (r.workId ? ' • عمل: ' + esc(workTitleById(r.workId)) : '') +
+        (r.episodeId ? ' • حلقة: ' + esc(r.episodeId) : '') + '</div>' +
+      (r.resolutionNote ? '<div class="meta">ملاحظة الحل: ' + esc(r.resolutionNote) + '</div>' : '') +
+      '<div class="row" style="margin-top:10px">' +
+        (r.status !== 'resolved' ? '<button class="small okbtn" data-repact="resolved" data-id="' + esc(r.id) + '">تم الحل</button>' : '') +
+        (r.status !== 'dismissed' ? '<button class="small warnbtn" data-repact="dismissed" data-id="' + esc(r.id) + '">رفض</button>' : '') +
+        '<button class="small danger" data-repact="delete" data-id="' + esc(r.id) + '">حذف</button>' +
+      '</div></div>';
+  }).join('');
+}
+$('reportFilters').addEventListener('click', function(ev){
+  var b = ev.target.closest('button[data-pill]');
+  if (!b) return;
+  reportStatusFilter = b.getAttribute('data-pill');
+  loadReports();
+});
+$('reportTypeFilters').addEventListener('click', function(ev){
+  var b = ev.target.closest('button[data-pill]');
+  if (!b) return;
+  reportTypeFilter = b.getAttribute('data-pill');
+  loadReports();
+});
+$('reportsList').addEventListener('click', function(ev){
+  var b = ev.target.closest('button[data-repact]');
+  if (!b) return;
+  var id = b.getAttribute('data-id');
+  var act = b.getAttribute('data-repact');
+  var base = '/api/admin/reports/' + enc(id);
+  if (act === 'delete') {
+    if (!confirm('حذف البلاغ نهائياً؟ لا يمكن التراجع.')) return;
+    api('DELETE', base).then(function(){ toast('حُذف البلاغ.', true); loadReports(); }).catch(fail);
+  } else {
+    var label = act === 'resolved' ? 'تم الحل' : 'مرفوض';
+    if (!confirm('تحديث حالة البلاغ إلى «' + label + '»؟')) return;
+    var note = prompt('ملاحظة المعالجة (اختياري):', '') || '';
+    api('PATCH', base, { status: act, resolutionNote: note }).then(function(){
+      toast(act === 'resolved' ? 'تم إغلاق البلاغ كمحلول.' : 'تم رفض البلاغ.', true);
+      loadReports();
+    }).catch(fail);
+  }
 });
 </script>
 <script>
@@ -3471,7 +3650,7 @@ function renderInspector(){
   var content = [];
   (d.comments || []).forEach(function(c){
     content.push({ kind: 'comment', tag: 'تعليق على عمل', time: c.timeAgo,
-      title: workTitleById(c.workId), body: c.text, workKey: c.workId, id: c.id });
+      title: workTitleById(c.workId), body: c.text, workKey: c.workKey || c.workId, id: c.id });
   });
   (d.posts || []).forEach(function(p){
     content.push({ kind: 'post', tag: 'منشور في المجتمع', time: p.timeAgo,
@@ -3581,6 +3760,7 @@ function renderInspector(){
     }).join('') : '<p class="meta">لا تنزيلات مسجلة.</p>') + '</div>';
   $('inspectorBody').querySelectorAll('[data-contentdel]').forEach(function(btn){
     btn.addEventListener('click', function(){
+      if (!confirm('حذف هذا المحتوى نهائياً؟')) return;
       var c = content[Number(btn.getAttribute('data-contentdel'))];
       var req = null;
       if (c.kind === 'comment') {
@@ -3636,7 +3816,7 @@ $('inspectorBody').addEventListener('click', function(ev){
     var msg = u.isBanned
       ? 'فك الحظر عن ' + u.displayName + '؟\\nسيستعيد العضو إمكانية استخدام التطبيق.'
       : 'حظر ' + u.displayName + '؟\\nلن يستطيع العضو استخدام التطبيق حتى تفك الحظر عنه.';
-    if (!askConfirm(msg)) return;
+    if (!confirm(msg)) return;
     var reason = u.isBanned ? '' : (prompt('سبب الحظر (اختياري):', 'مخالفة سياسات المنصة') || '');
     api('PATCH', base + '/ban', { isBanned: !u.isBanned, reason: reason }).then(function(){
       toast(u.isBanned ? 'تم فك الحظر عن ' + u.displayName + '.'
@@ -3644,6 +3824,7 @@ $('inspectorBody').addEventListener('click', function(ev){
       openMember(u.id);
     }).catch(fail);
   } else if (act === 'role') {
+    if (!confirm('تغيير دور ' + u.displayName + ' إلى ' + $('mRole').value + '؟')) return;
     api('PATCH', base + '/role', { role: $('mRole').value }).then(function(){
       toast('حُفظ الدور.', true);
       openMember(u.id);
@@ -3662,19 +3843,19 @@ $('inspectorBody').addEventListener('click', function(ev){
   } else if (act === 'resetPass') {
     var np = $('mNewPass').value;
     if (np.length < 6) { toast('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل', false); return; }
-    if (!askConfirm('تعيين كلمة مرور جديدة لهذا العضو وإنهاء جلساته؟')) return;
+    if (!confirm('تعيين كلمة مرور جديدة لهذا العضو وإنهاء جلساته؟')) return;
     api('POST', base + '/reset-password', { newPassword: np }).then(function(){
       $('mNewPass').value = '';
       toast('عُيّنت كلمة المرور الجديدة.', true);
     }).catch(fail);
   } else if (act === 'revoke') {
-    if (!askConfirm('إنهاء كل جلسات هذا العضو؟ سيحتاج تسجيل الدخول مجدداً.')) return;
+    if (!confirm('إنهاء كل جلسات هذا العضو؟ سيحتاج تسجيل الدخول مجدداً.')) return;
     api('POST', base + '/revoke-sessions', {}).then(function(){
       toast('أُنهيت كل الجلسات.', true);
       openMember(u.id);
     }).catch(fail);
   } else if (act === 'delete') {
-    if (!askConfirm('حذف العضو «' + u.displayName + '» نهائياً؟ لا يمكن التراجع.')) return;
+    if (!confirm('حذف العضو «' + u.displayName + '» نهائياً؟ لا يمكن التراجع.')) return;
     api('DELETE', base).then(function(){
       toast('حُذف العضو.', true);
       $('memberInspector').classList.add('hidden');
@@ -3724,7 +3905,7 @@ $('nfSendBtn').addEventListener('click', function(){
   var title = $('nfTitle').value.trim();
   var body = $('nfBody').value.trim();
   if (!title || !body) { toast('اكتب عنوان الإشعار ونصّه أولاً.', false); return; }
-  if (!askConfirm('إرسال الإشعار؟\\nسيصل هذا الإشعار إلى جميع مستخدمي التطبيق فوراً ولا يمكن سحبه من أجهزتهم.')) return;
+  if (!confirm('إرسال الإشعار؟\\nسيصل هذا الإشعار إلى جميع مستخدمي التطبيق فوراً ولا يمكن سحبه من أجهزتهم.')) return;
   api('POST', '/api/admin/notifications/broadcast', {
     title: title, body: body, category: 'system',
     workId: $('nfWork').value || null,
@@ -3740,7 +3921,7 @@ $('nfSendBtn').addEventListener('click', function(){
 $('nfHistory').addEventListener('click', function(ev){
   var b = ev.target.closest('button[data-bcastdel]');
   if (!b) return;
-  if (!askConfirm('حذف الإشعار؟\\nسيُحذف هذا الإشعار من السجل.')) return;
+  if (!confirm('حذف الإشعار؟\\nسيُحذف هذا الإشعار من السجل.')) return;
   api('DELETE', '/api/admin/notifications/broadcast/' + enc(b.getAttribute('data-bcastdel')))
     .then(function(){
       toast('حُذف الإشعار من السجل.', true);
@@ -3748,7 +3929,7 @@ $('nfHistory').addEventListener('click', function(ev){
     }).catch(fail);
 });
 $('nfClearBtn').addEventListener('click', function(){
-  if (!askConfirm('مسح كل الإشعارات؟\\nسيُحذف سجل الإشعارات بالكامل.')) return;
+  if (!confirm('مسح كل الإشعارات؟\\nسيُحذف سجل الإشعارات بالكامل.')) return;
   api('DELETE', '/api/admin/notifications/broadcast').then(function(){
     toast('تم مسح جميع الإشعارات.', true);
     loadBroadcasts();
@@ -3759,17 +3940,29 @@ $('nfClearBtn').addEventListener('click', function(){
 /* ===== البذر ===== */
 var SEED_TEMPLATE = {
   works: [{
-    titleAr: 'اسم العمل', titleEn: 'Work Name', type: 'anime', year: 2026,
+    title: 'Solo Leveling', type: 'anime', year: 2026,
     overviewAr: 'قصة العمل', posterUrl: 'https://example.com/poster.jpg',
     bannerUrl: 'https://example.com/banner.jpg', genres: ['أكشن'],
     ongoing: true, upcoming: false, featured: false, dubbed: false,
     rating: 8.5, releaseDay: 'السبت', releaseTime: '21:00',
-    episodes: [{
-      seasonNumber: 1, number: 1, titleAr: 'الحلقة 1', durationMin: 24, isNew: true,
-      playerUrls: { uqload: 'https://uqload.example/e/xxxx', uqload_1080: 'https://uqload.example/e/xxxx', uqload_720: 'https://uqload.example/e/yyyy' },
-      downloadUrls: { uqload_1080: 'https://uqload.example/d/xxxx', uqload_240: 'https://uqload.example/d/zzzz' },
-      servers: [{ name: 'uqload', quality: '1080p', url: 'https://uqload.example/e/xxxx', downloadUrl: 'https://uqload.example/d/xxxx', playerId: 'uqload', isWebEmbed: true, referer: '' }]
-    }]
+    seasons: [
+      {
+        seasonNumber: 1,
+        episodes: [{
+          number: 1, titleAr: 'الحلقة 1', durationMin: 24, isNew: true,
+          playerUrls: { uqload: 'https://uqload.example/e/xxxx', uqload_1080: 'https://uqload.example/e/xxxx', uqload_720: 'https://uqload.example/e/yyyy' },
+          downloadUrls: { uqload_1080: 'https://uqload.example/d/xxxx', uqload_240: 'https://uqload.example/d/zzzz' },
+          servers: [{ name: 'uqload', quality: '1080p', url: 'https://uqload.example/e/xxxx', downloadUrl: 'https://uqload.example/d/xxxx', playerId: 'uqload', isWebEmbed: true, referer: '' }]
+        }]
+      },
+      {
+        seasonNumber: 2,
+        episodes: [{
+          number: 1, titleAr: 'الحلقة 1', durationMin: 24, isNew: true,
+          playerUrls: { uqload: 'https://uqload.example/e/s2e1' }
+        }]
+      }
+    ]
   }]
 };
 $('seedTemplateBtn').addEventListener('click', function(){
@@ -3787,7 +3980,6 @@ $('seedFile').addEventListener('change', function(){
   reader.onerror = function(){ toast('تعذّرت قراءة الملف', false); };
   reader.readAsText(f);
 });
-window.__armed={};function askConfirm(msg){var k=msg;if(window.__armed[k]&&Date.now()-window.__armed[k]<8000){delete window.__armed[k];return true;}window.__armed[k]=Date.now();toast(msg+' — اضغط مرة أخرى للتأكيد');return false;}
 function seedStat(v, t){
   return '<div class="stat" style="cursor:default"><div class="v">' + v + '</div><div class="t">' + esc(t) + '</div></div>';
 }
@@ -3797,6 +3989,7 @@ function renderSeedResult(d){
     seedStat(c.worksCreated || 0, 'عمل أُنشئ') +
     seedStat(c.worksUpdated || 0, 'عمل حُدّث') +
     seedStat(c.worksSkipped || 0, 'عمل تُخطّي') +
+    seedStat(c.seasonsAdded || 0, 'موسم أُضيف') +
     seedStat(c.episodesCreated || 0, 'حلقة أُنشئت') +
     seedStat(c.episodesUpdated || 0, 'حلقة حُدّثت') +
     seedStat(c.episodesSkipped || 0, 'حلقة تُخطّيت') +
@@ -3808,7 +4001,8 @@ function renderSeedResult(d){
     var e = r.episodes || {};
     html += '<div class="ep"><span class="num">' + esc(r.status === 'created' ? 'جديد' : (r.status === 'updated' ? 'تحديث' : 'تخطي')) + '</span>' +
       '<div style="flex:1"><div style="font-weight:700">' + esc(r.titleAr || r.id || '') + '</div>' +
-      '<div class="meta">حلقات: ' + (e.created || 0) + ' جديدة، ' + (e.updated || 0) + ' محدثة، ' + (e.skipped || 0) + ' متخطاة</div></div></div>';
+      '<div class="meta">المواسم: ' + (r.totalSeasons || 0) + (r.seasonsAdded && r.seasonsAdded.length ? ' (مواسم جديدة: ' + esc(r.seasonsAdded.join(', ')) + ')' : '') +
+      ' • حلقات: ' + (e.created || 0) + ' جديدة، ' + (e.updated || 0) + ' محدثة، ' + (e.skipped || 0) + ' متخطاة</div></div></div>';
   });
   if ((d.errors || []).length) {
     html += '<h3 class="sec">الأخطاء</h3>' + d.errors.map(function(x){
@@ -3829,6 +4023,7 @@ $('seedBtn').addEventListener('click', function(){
   if (Array.isArray(payload)) payload = { works: payload };
   if (payload && !Array.isArray(payload.works)) payload = { works: [payload] };
   payload.replace = $('seedReplace').checked;
+  if (payload.replace && !confirm('تم تفعيل استبدال الروابط الموجودة — هل تريد المتابعة؟')) return;
   var btn = $('seedBtn');
   btn.disabled = true;
   $('seedProgress').classList.remove('hidden');
@@ -3880,7 +4075,7 @@ $('loginPass').addEventListener('keydown', function(ev){
   if (ev.key === 'Enter') $('loginBtn').click();
 });
 $('logoutBtn').addEventListener('click', function(){
-  if (!askConfirm('تسجيل خروج الإدارة؟\\nستخرج من حسابك وتعود إلى شاشة الدخول.')) return;
+  if (!confirm('تسجيل خروج الإدارة؟\\nستخرج من حسابك وتعود إلى شاشة الدخول.')) return;
   var done = function(){ forceLogin(''); toast('سُجّل الخروج', true); };
   if (!token) { done(); return; }
   api('POST', '/api/auth/logout', {}).then(done).catch(done);
@@ -3996,6 +4191,8 @@ app.get('/api/bootstrap', (req, res) => {
     watchHistory: req.user.watchHistory || [],
     customLists: req.user.customLists || [],
     downloads: (req.user.downloads || []).map(serializeDownload),
+    isPrivate: Boolean(req.user.isPrivate),
+    blockedUsers: Array.isArray(req.user.blockedUsers) ? req.user.blockedUsers : [],
     notifications: (req.user.notifications || []).map(serializeNotification),
     unreadNotificationsCount: (req.user.notifications || []).filter((n) => !n.isRead).length,
   } : null;
@@ -4313,7 +4510,7 @@ app.post('/api/auth/forgot-password', rateLimit(10, 60000), (req, res) => {
   }
   const user = db.users.find((u) => u.email.toLowerCase() === cleanEmail && !u.isGuest);
   if (user) {
-    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const code = String(crypto.randomInt(100000, 1000000));
     db.passwordResets = (db.passwordResets || []).filter((r) => r.userId !== user.id);
     db.passwordResets.push({
       userId: user.id,
@@ -4399,22 +4596,59 @@ app.post('/api/auth/logout', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.delete('/api/auth/account', requireAuth, (req, res) => {
+function isUserBlockedBy(viewer, targetUserOrId, targetName = '') {
+  if (!viewer || !Array.isArray(viewer.blockedUsers) || viewer.blockedUsers.length === 0) return false;
+  const blockedSet = new Set(viewer.blockedUsers.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean));
+  const candidates = [];
+  if (typeof targetUserOrId === 'string') {
+    candidates.push(targetUserOrId);
+  } else if (targetUserOrId && typeof targetUserOrId === 'object') {
+    if (targetUserOrId.id) candidates.push(targetUserOrId.id);
+    if (targetUserOrId.username) candidates.push(targetUserOrId.username);
+    if (targetUserOrId.displayName) candidates.push(targetUserOrId.displayName);
+  }
+  if (targetName) candidates.push(targetName);
+  return candidates.some((c) => blockedSet.has(String(c || '').trim().toLowerCase()));
+}
+
+function handleSelfAccountDelete(req, res) {
   if (req.user.role === 'admin') {
     return res.status(400).json({ error: 'لا يمكن حذف حساب الإدارة من هذا المسار' });
   }
   const targetId = req.user.id;
+  const targetUsername = String(req.user.username || '').toLowerCase();
+  const targetName = String(req.user.displayName || '').toLowerCase();
   req.user.deletedAt = nowIso();
   mongoSoftDelete('users', targetId, targetId);
   db.users = db.users.filter((u) => u.id !== targetId);
   for (const u of db.users) {
     u.followers = (u.followers || []).filter((id) => id !== targetId);
     u.following = (u.following || []).filter((id) => id !== targetId);
+    u.blockedUsers = (u.blockedUsers || []).filter((k) => {
+      const low = String(k || '').toLowerCase();
+      return low !== targetId.toLowerCase() && low !== targetUsername && low !== targetName;
+    });
+  }
+  for (const [workKey, list] of Object.entries(db.commentsByKey || {})) {
+    if (!Array.isArray(list)) continue;
+    const kept = [];
+    for (const c of list) {
+      if (c.userId === targetId) {
+        mongoSoftDelete('comments', c.id, targetId);
+      } else {
+        kept.push(c);
+      }
+    }
+    db.commentsByKey[workKey] = kept;
   }
   if (req.token) db.revokedTokens.push({ token: req.token, exp: Date.now() + TOKEN_TTL_MS });
+  recordAudit(req.user, 'user.self_delete', 'user', targetId);
   saveDb();
-  res.json({ ok: true, deleted: true });
-});
+  return res.json({ ok: true, deleted: true });
+}
+
+app.delete('/api/auth/account', requireAuth, handleSelfAccountDelete);
+app.delete('/api/profile', requireAuth, handleSelfAccountDelete);
 
 // ============================================================================
 // MODULE 3: PROFILE, FOLLOWERS, ACTIVITY & PREFERENCES
@@ -4498,26 +4732,45 @@ app.get('/api/profile/activity', requireAuth, (req, res) => {
 app.get('/api/profile/:userId', (req, res) => {
   const target = db.users.find((u) => u.id === req.params.userId || u.username === req.params.userId);
   if (!target) return res.status(404).json({ error: 'المستخدم غير موجود' });
+  const canViewPrivate = Boolean(req.user && (req.user.id === target.id || req.user.role === 'admin'));
+  const isPrivateRestricted = Boolean(target.isPrivate) && !canViewPrivate;
+  const isBlocked = req.user ? isUserBlockedBy(req.user, target) : false;
+
+  const publicUser = sanitizePublicUser(target);
+  if (isPrivateRestricted) {
+    publicUser.totalWatchMinutes = 0;
+    publicUser.watchMinutes = 0;
+    publicUser.favoritesCount = 0;
+    publicUser.recommendationsCount = 0;
+    publicUser.ratingsCount = 0;
+  }
+
   const resolveWorks = (ids) => (ids || [])
     .map((id) => db.works.find((w) => w.id === id))
     .filter(Boolean)
     .map((w) => serializeWork(w, { includeEpisodes: false }));
 
   res.json({
-    user: sanitizePublicUser(target),
+    user: publicUser,
+    isPrivate: Boolean(target.isPrivate),
+    isBlocked,
     isFollowing: req.user ? (target.followers || []).includes(req.user.id) : false,
-    watching: (target.watchHistory || []).map((h) => {
+    watching: isPrivateRestricted ? [] : (target.watchHistory || []).map((h) => {
       const work = db.works.find((w) => w.id === h.workId);
       return work ? { ...h, work: serializeWork(work, { includeEpisodes: false }) } : null;
     }).filter(Boolean),
-    favorites: resolveWorks(target.favorites),
-    recommendations: resolveWorks(target.recommendations),
+    favorites: isPrivateRestricted ? [] : resolveWorks(target.favorites),
+    recommendations: isPrivateRestricted ? [] : resolveWorks(target.recommendations),
   });
 });
 
 app.get('/api/profile/:userId/followers', (req, res) => {
   const target = db.users.find((u) => u.id === req.params.userId || u.username === req.params.userId);
   if (!target) return res.status(404).json({ error: 'المستخدم غير موجود' });
+  const canViewPrivate = Boolean(req.user && (req.user.id === target.id || req.user.role === 'admin'));
+  if (target.isPrivate && !canViewPrivate) {
+    return res.json({ total: 0, isPrivate: true, users: [] });
+  }
   const users = (target.followers || [])
     .map((id) => db.users.find((u) => u.id === id))
     .filter(Boolean)
@@ -4528,6 +4781,10 @@ app.get('/api/profile/:userId/followers', (req, res) => {
 app.get('/api/profile/:userId/following', (req, res) => {
   const target = db.users.find((u) => u.id === req.params.userId || u.username === req.params.userId);
   if (!target) return res.status(404).json({ error: 'المستخدم غير موجود' });
+  const canViewPrivate = Boolean(req.user && (req.user.id === target.id || req.user.role === 'admin'));
+  if (target.isPrivate && !canViewPrivate) {
+    return res.json({ total: 0, isPrivate: true, users: [] });
+  }
   const users = (target.following || [])
     .map((id) => db.users.find((u) => u.id === id))
     .filter(Boolean)
@@ -4535,11 +4792,81 @@ app.get('/api/profile/:userId/following', (req, res) => {
   res.json({ total: users.length, users });
 });
 
+app.patch('/api/profile/privacy', requireAuth, (req, res) => {
+  if (req.body?.isPrivate === undefined) {
+    return res.status(400).json({ error: 'حقل isPrivate مطلوب' });
+  }
+  req.user.isPrivate = Boolean(req.body.isPrivate);
+  saveDb({ collection: 'users', id: req.user.id, doc: req.user });
+  res.json({ ok: true, isPrivate: req.user.isPrivate, user: sanitizeUser(req.user, req.user.id) });
+});
+
+app.get('/api/users/blocked', requireAuth, (req, res) => {
+  const keys = Array.isArray(req.user.blockedUsers) ? req.user.blockedUsers : [];
+  const users = keys
+    .map((k) => db.users.find((u) =>
+      u.id === k ||
+      String(u.username || '').toLowerCase() === String(k).toLowerCase() ||
+      String(u.displayName || '').toLowerCase() === String(k).toLowerCase()
+    ))
+    .filter(Boolean)
+    .map(sanitizePublicUser);
+  res.json({ total: keys.length, blockedUsers: keys, users });
+});
+
+app.post('/api/users/:userId/block', requireAuth, (req, res) => {
+  const rawTarget = String(req.params.userId || '').trim().slice(0, 120);
+  if (!rawTarget) return res.status(400).json({ error: 'معرف المستخدم مطلوب' });
+  const normalized = rawTarget.toLowerCase();
+  if (
+    normalized === String(req.user.id || '').toLowerCase() ||
+    normalized === String(req.user.username || '').toLowerCase() ||
+    normalized === String(req.user.displayName || '').toLowerCase()
+  ) {
+    return res.status(400).json({ error: 'لا يمكنك حظر نفسك' });
+  }
+  req.user.blockedUsers = Array.isArray(req.user.blockedUsers) ? req.user.blockedUsers : [];
+  const existingLow = new Set(req.user.blockedUsers.map((x) => String(x).toLowerCase()));
+  if (!existingLow.has(normalized)) {
+    req.user.blockedUsers.push(rawTarget);
+  }
+  const matchedUser = db.users.find((u) =>
+    u.id.toLowerCase() === normalized ||
+    String(u.username || '').toLowerCase() === normalized ||
+    String(u.displayName || '').toLowerCase() === normalized
+  );
+  if (matchedUser && !existingLow.has(matchedUser.id.toLowerCase()) && matchedUser.id.toLowerCase() !== normalized) {
+    req.user.blockedUsers.push(matchedUser.id);
+  }
+  saveDb({ collection: 'users', id: req.user.id, doc: req.user });
+  res.json({ ok: true, blocked: true, targetId: rawTarget, blockedUsers: req.user.blockedUsers });
+});
+
+app.delete('/api/users/:userId/block', requireAuth, (req, res) => {
+  const rawTarget = String(req.params.userId || '').trim().slice(0, 120);
+  if (!rawTarget) return res.status(400).json({ error: 'معرف المستخدم مطلوب' });
+  const normalized = rawTarget.toLowerCase();
+  const matchedUser = db.users.find((u) =>
+    u.id.toLowerCase() === normalized ||
+    String(u.username || '').toLowerCase() === normalized ||
+    String(u.displayName || '').toLowerCase() === normalized
+  );
+  const removeSet = new Set([normalized]);
+  if (matchedUser) {
+    removeSet.add(String(matchedUser.id || '').toLowerCase());
+    if (matchedUser.username) removeSet.add(String(matchedUser.username).toLowerCase());
+    if (matchedUser.displayName) removeSet.add(String(matchedUser.displayName).toLowerCase());
+  }
+  req.user.blockedUsers = (req.user.blockedUsers || []).filter((k) => !removeSet.has(String(k || '').toLowerCase()));
+  saveDb({ collection: 'users', id: req.user.id, doc: req.user });
+  res.json({ ok: true, blocked: false, targetId: rawTarget, blockedUsers: req.user.blockedUsers });
+});
+
 app.patch('/api/profile', requireAuth, (req, res) => {
   const {
     displayName, username, bio, phone, country,
     photoUrl, coverUrl, clearPhotoUrl, clearCoverUrl,
-    avatarPreset, coverPreset, avatarColorValues,
+    avatarPreset, coverPreset, avatarColorValues, isPrivate,
   } = req.body || {};
 
   if (displayName !== undefined) {
@@ -4573,6 +4900,9 @@ app.patch('/api/profile', requireAuth, (req, res) => {
   if (coverPreset !== undefined) req.user.coverPreset = clamp(Number(coverPreset) || 0, 0, 5);
   if (Array.isArray(avatarColorValues) && avatarColorValues.length >= 2) {
     req.user.avatarColorValues = avatarColorValues.slice(0, 2).map((v) => Number(v) || 0xFFE11D48);
+  }
+  if (isPrivate !== undefined) {
+    req.user.isPrivate = Boolean(isPrivate);
   }
 
   recordUserActivity(req.user, 'login', 'تحديث الملف الشخصي', req.user.displayName);
@@ -5366,6 +5696,8 @@ app.post('/api/works/:workId/rate', requireAuth, (req, res) => {
   res.json({
     workId: work.id,
     score,
+    rating: work.rating,
+    ratingCount: work.ratingCount,
     workRating: work.rating,
     workRatingCount: work.ratingCount,
   });
@@ -5374,6 +5706,7 @@ app.post('/api/works/:workId/rate', requireAuth, (req, res) => {
 app.delete('/api/works/:workId/rate', requireAuth, (req, res) => {
   const work = db.works.find((w) => w.id === req.params.workId);
   if (!work) return res.status(404).json({ error: 'العمل غير موجود' });
+  if (!isSafeKey(work.id)) return res.status(400).json({ error: 'معرف العمل غير صالح' });
   req.user.ratings = req.user.ratings || {};
   delete req.user.ratings[work.id];
   recalculateWorkRating(work);
@@ -5555,6 +5888,7 @@ app.post('/api/lists', requireAuth, (req, res) => {
     id: uid('list'),
     name,
     emoji,
+    colorValue: req.body?.colorValue !== undefined ? Number(req.body.colorValue) : 0xFFE11D48,
     workIds: Array.isArray(req.body?.workIds) ? req.body.workIds.filter((id) => db.works.some((w) => w.id === id)) : [],
     createdAt: nowIso(),
   };
@@ -5583,6 +5917,7 @@ app.patch('/api/lists/:listId', requireAuth, (req, res) => {
     list.name = clean;
   }
   if (req.body?.emoji !== undefined) list.emoji = String(req.body.emoji).trim().slice(0, 8) || '📌';
+  if (req.body?.colorValue !== undefined) list.colorValue = Number(req.body.colorValue) || 0xFFE11D48;
   saveDb();
   res.json({ list });
 });
@@ -5635,7 +5970,9 @@ app.get('/api/works/:workKey/comments', (req, res) => {
   const key = req.params.workKey;
   if (!isSafeKey(key)) return res.status(400).json({ error: 'مفتاح التعليقات غير صالح' });
   const sort = String(req.query.sort || 'newest');
-  let list = (db.commentsByKey[key] || []).map((c) => serializeComment(c, key, req.user));
+  let list = (db.commentsByKey[key] || [])
+    .filter((c) => !req.user || !isUserBlockedBy(req.user, c.userId, c.authorName))
+    .map((c) => serializeComment(c, key, req.user));
   if (sort === 'likes') {
     list.sort((a, b) => (b.likes - a.likes) || (new Date(b.createdAt) - new Date(a.createdAt)));
   } else {
@@ -5661,6 +5998,10 @@ app.post('/api/works/:workKey/comments', requireAuth, (req, res) => {
     isAdmin: req.user.role === 'admin',
     text,
     isSpoiler: Boolean(req.body?.isSpoiler),
+    isEdited: false,
+    editedAt: null,
+    parentId: req.body?.parentId ? String(req.body.parentId).trim().slice(0, 120) : null,
+    replyToName: req.body?.replyToName ? String(req.body.replyToName).trim().slice(0, 80) : null,
     likes: 0,
     likedBy: [],
     createdAt: nowIso(),
@@ -5693,6 +6034,26 @@ app.post('/api/works/:workKey/comments/:commentId/like', requireAuth, (req, res)
   c.likes = c.likedBy.length;
   saveDb();
   res.json({ commentId: c.id, isLikedByMe, likes: c.likes });
+});
+
+app.patch('/api/works/:workKey/comments/:commentId', requireAuth, (req, res) => {
+  const key = req.params.workKey;
+  if (!isSafeKey(key)) return res.status(400).json({ error: 'مفتاح التعليقات غير صالح' });
+  const list = db.commentsByKey[key] || [];
+  const target = list.find((item) => item.id === req.params.commentId);
+  if (!target) return res.status(404).json({ error: 'التعليق غير موجود' });
+  if (target.userId !== req.user.id && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'غير مصرح لك بتعديل هذا التعليق' });
+  }
+  const text = String(req.body?.text || '').trim().slice(0, 1000);
+  if (!text) return res.status(400).json({ error: 'نص التعليق مطلوب' });
+  target.text = text;
+  if (req.body?.isSpoiler !== undefined) target.isSpoiler = Boolean(req.body.isSpoiler);
+  target.isEdited = true;
+  target.editedAt = nowIso();
+  mongoUpsert('comments', target.id, { ...target, workKey: key });
+  saveDb();
+  res.json({ comment: serializeComment(target, key, req.user) });
 });
 
 app.delete('/api/works/:workKey/comments/:commentId', requireAuth, (req, res) => {
@@ -6321,15 +6682,29 @@ app.post('/api/community/posts/:postId/report', requireAuth, (req, res) => {
   res.status(201).json({ ok: true, reportId: report.id });
 });
 
-app.post('/api/reports', requireAuth, (req, res) => {
-  const { targetType, targetId, reason, details } = req.body || {};
-  if (!targetType || !targetId) {
+app.post('/api/reports', requireAuth, rateLimit(20, 60000), (req, res) => {
+  const { targetType, targetId, targetTitle, reason, details } = req.body || {};
+  const cleanType = String(targetType || '').trim().toLowerCase().slice(0, 32);
+  const cleanTargetId = String(targetId || '').trim().slice(0, 120);
+  if (!cleanType || !cleanTargetId) {
     return res.status(400).json({ error: 'نوع البلاغ ومعرف العنصر مطلوبان' });
+  }
+  const allowedTypes = new Set(['comment', 'work', 'profile', 'user', 'post', 'reply', 'server']);
+  const finalType = allowedTypes.has(cleanType) ? cleanType : 'other';
+  const duplicate = (db.reports || []).find((r) =>
+    r.status === 'open' &&
+    r.reporterId === req.user.id &&
+    r.targetType === finalType &&
+    r.targetId === cleanTargetId
+  );
+  if (duplicate) {
+    return res.status(409).json({ error: 'لقد قمت بالإبلاغ عن هذا العنصر مسبقاً وهو قيد المراجعة', reportId: duplicate.id });
   }
   const report = {
     id: uid('rep'),
-    targetType: String(targetType).slice(0, 32),
-    targetId: String(targetId).slice(0, 120),
+    targetType: finalType,
+    targetId: cleanTargetId,
+    targetTitle: String(targetTitle || '').trim().slice(0, 140),
     reporterId: req.user.id,
     reporterName: req.user.displayName,
     reason: String(reason || 'بلاغ مستخدم').trim().slice(0, 120),
@@ -6338,6 +6713,7 @@ app.post('/api/reports', requireAuth, (req, res) => {
     createdAt: nowIso(),
   };
   db.reports.unshift(report);
+  mongoUpsert('reports', report.id, report);
   saveDb();
   res.status(201).json({ ok: true, reportId: report.id, report });
 });
@@ -6451,12 +6827,93 @@ function seedCleanServers(list, ctx, errors, counts) {
   return out;
 }
 
+function seedNormTitle(t) {
+  return String(t || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+const AR_SEASON_ORDINALS = {
+  'الاول': 1, 'الأول': 1, 'اول': 1, 'أول': 1,
+  'الثاني': 2, 'ثاني': 2,
+  'الثالث': 3, 'ثالث': 3,
+  'الرابع': 4, 'رابع': 4,
+  'الخامس': 5, 'خامس': 5,
+  'السادس': 6, 'سادس': 6,
+  'السابع': 7, 'سابع': 7,
+  'الثامن': 8, 'ثامن': 8,
+  'التاسع': 9, 'تاسع': 9,
+  'العاشر': 10, 'عاشر': 10,
+};
+
+function seedExtractTitleAndSeason(rawTitle) {
+  const clean = String(rawTitle || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return { baseTitle: '', seasonNumber: null };
+
+  const patterns = [
+    // English: "Title Season 2", "Title - Season 15", "Title: S2", "Title S03"
+    /^(.*?)[\s:\-–—]+(?:season|s)\s*0*(\d+)$/i,
+    // English ordinal: "Title 2nd Season", "Title 3rd Season", "Title 12th Season"
+    /^(.*?)[\s:\-–—]+0*(\d+)(?:st|nd|rd|th)\s+season$/i,
+    // English Part / Cour: "Title Part 2"
+    /^(.*?)[\s:\-–—]+(?:part|cour)\s*0*(\d+)$/i,
+    // Arabic numeric: "الاسم الموسم 2", "الاسم - موسم 12", "الاسم الجزء 3"
+    /^(.*?)[\s:\-–—]+(?:ال)?(?:موسم|جزء)\s*0*(\d+)$/i,
+  ];
+  for (const re of patterns) {
+    const m = clean.match(re);
+    if (m && m[1] && m[1].trim()) {
+      const sn = Number(m[2]);
+      if (Number.isSafeInteger(sn) && sn >= 1) {
+        return { baseTitle: m[1].trim(), seasonNumber: sn };
+      }
+    }
+  }
+
+  // Arabic ordinal words: "الاسم الموسم الثاني", "الاسم الجزء الثالث"
+  const arOrdMatch = clean.match(/^(.*?)[\s:\-–—]+(?:ال)?(?:موسم|جزء)\s+([^\s]+)$/);
+  if (arOrdMatch && arOrdMatch[1] && arOrdMatch[1].trim()) {
+    const word = seedNormTitle(arOrdMatch[2]);
+    const sn = AR_SEASON_ORDINALS[word] || AR_SEASON_ORDINALS[arOrdMatch[2]];
+    if (sn) {
+      return { baseTitle: arOrdMatch[1].trim(), seasonNumber: sn };
+    }
+  }
+
+  return { baseTitle: clean, seasonNumber: null };
+}
+
+function seedParsePositiveSeason(val) {
+  if (val === undefined || val === null || val === '') return null;
+  if (typeof val === 'number') {
+    return Number.isSafeInteger(val) && val >= 1 ? val : NaN;
+  }
+  const str = String(val).trim();
+  if (/^\d+$/.test(str)) {
+    const n = Number(str);
+    return Number.isSafeInteger(n) && n >= 1 ? n : NaN;
+  }
+  const norm = seedNormTitle(str);
+  if (AR_SEASON_ORDINALS[norm]) return AR_SEASON_ORDINALS[norm];
+  const m = str.match(/(\d+)/);
+  if (m) {
+    const n = Number(m[1]);
+    return Number.isSafeInteger(n) && n >= 1 ? n : NaN;
+  }
+  return NaN;
+}
+
 app.post('/api/admin/seed', requireAdmin, (req, res) => {
   const body = req.body || {};
   let inputWorks = null;
   if (Array.isArray(body)) inputWorks = body;
   else if (Array.isArray(body.works)) inputWorks = body.works;
-  else if (body && typeof body === 'object' && (body.titleAr || body.id || Array.isArray(body.episodes))) inputWorks = [body];
+  else if (body && typeof body === 'object' && (body.title || body.titleAr || body.titleEn || body.name || body.id || Array.isArray(body.episodes) || Array.isArray(body.seasons))) inputWorks = [body];
   if (!inputWorks || inputWorks.length === 0) {
     return res.status(400).json({ error: 'أرسل {works:[...]} أو عملاً واحداً' });
   }
@@ -6466,22 +6923,29 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
   const globalReplace = Boolean(body.replace);
   const counts = {
     worksCreated: 0, worksUpdated: 0, worksSkipped: 0,
+    seasonsAdded: 0,
     episodesCreated: 0, episodesUpdated: 0, episodesSkipped: 0,
     linksApplied: 0, linksSkipped: 0, serversApplied: 0, serversSkipped: 0,
   };
   const errors = [];
   const results = [];
 
-  // Indexes built once: no per-item full scans.
+  // Indexes built once: matches exact titles AND base titles (without season suffixes).
   const byId = new Map();
   const byTitle = new Map();
-  const normTitle = (t) => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const registerWorkTitles = (w) => {
+    for (const raw of [w.titleAr, w.titleEn]) {
+      if (!raw) continue;
+      const k = seedNormTitle(raw);
+      if (k && !byTitle.has(k)) byTitle.set(k, w);
+      const extracted = seedExtractTitleAndSeason(raw);
+      const bk = seedNormTitle(extracted.baseTitle);
+      if (bk && !byTitle.has(bk)) byTitle.set(bk, w);
+    }
+  };
   for (const w of db.works) {
     byId.set(w.id, w);
-    for (const t of [w.titleAr, w.titleEn]) {
-      const k = normTitle(t);
-      if (k && !byTitle.has(k)) byTitle.set(k, w);
-    }
+    registerWorkTitles(w);
   }
   const epIndexByWork = new Map();
   const epIndexFor = (work) => {
@@ -6507,21 +6971,51 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
       errors.push({ work: '', message: 'عمل غير صالح' });
       continue;
     }
+
+    const rawPrimaryTitle = String(pick(input, 'title', 'titleAr', 'name', 'titleEn') || '').trim();
+    const rawTitleEn = input.titleEn !== undefined ? String(input.titleEn || '').trim() : '';
+    const extractedPrimary = seedExtractTitleAndSeason(rawPrimaryTitle);
+    const extractedEn = seedExtractTitleAndSeason(rawTitleEn);
+    const titleHadSeasonSuffix = Boolean(extractedPrimary.seasonNumber || extractedEn.seasonNumber);
+    const inferredSeasonFromTitle = extractedPrimary.seasonNumber || extractedEn.seasonNumber || null;
+
+    const cleanBaseTitle = extractedPrimary.baseTitle || rawPrimaryTitle;
+    const cleanBaseTitleEn = extractedEn.baseTitle || rawTitleEn;
+
     const type = input.type === undefined ? 'anime' : String(input.type);
     if (!['anime', 'series', 'movie'].includes(type)) {
       counts.worksSkipped += 1;
-      errors.push({ work: String(input.titleAr || ''), message: `نوع عمل غير معروف: ${type}` });
-      results.push({ id: null, titleAr: input.titleAr || '', status: 'skipped', episodes: { created: 0, updated: 0, skipped: 0 } });
+      errors.push({ work: cleanBaseTitle, message: `نوع عمل غير معروف: ${type}` });
+      results.push({ id: null, titleAr: cleanBaseTitle, status: 'skipped', totalSeasons: 0, seasonsAdded: [], episodes: { created: 0, updated: 0, skipped: 0 } });
       continue;
     }
-    let work = null;
-    if (input.id && byId.has(String(input.id))) work = byId.get(String(input.id));
-    else work = byTitle.get(normTitle(input.titleAr)) || byTitle.get(normTitle(input.titleEn)) || null;
 
-    if (!work && !String(input.titleAr || '').trim()) {
+    // Match existing work by ID, exact normalized title, or stripped base anime title
+    let work = null;
+    if (input.id && byId.has(String(input.id))) {
+      work = byId.get(String(input.id));
+    } else {
+      const candidateTitles = [
+        rawPrimaryTitle,
+        input.titleAr,
+        input.titleEn,
+        input.name,
+        cleanBaseTitle,
+        cleanBaseTitleEn,
+      ];
+      for (const cand of candidateTitles) {
+        const k = seedNormTitle(cand);
+        if (k && byTitle.has(k)) {
+          work = byTitle.get(k);
+          break;
+        }
+      }
+    }
+
+    if (!work && !cleanBaseTitle) {
       counts.worksSkipped += 1;
-      errors.push({ work: '', message: 'العنوان العربي مطلوب لإنشاء عمل جديد' });
-      results.push({ id: null, titleAr: '', status: 'skipped', episodes: { created: 0, updated: 0, skipped: 0 } });
+      errors.push({ work: '', message: 'اسم العمل مطلوب لإنشاء عمل جديد' });
+      results.push({ id: null, titleAr: '', status: 'skipped', totalSeasons: 0, seasonsAdded: [], episodes: { created: 0, updated: 0, skipped: 0 } });
       continue;
     }
 
@@ -6530,7 +7024,9 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
       const id = input.id && isSafeKey(input.id) && !byId.has(String(input.id)) ? String(input.id) : uid('work');
       work = {
         id, type,
-        titleAr: '', titleEn: '', overviewAr: '', posterUrl: '', bannerUrl: '',
+        titleAr: cleanBaseTitle.slice(0, 140),
+        titleEn: (cleanBaseTitleEn || cleanBaseTitle).slice(0, 140),
+        overviewAr: '', posterUrl: '', bannerUrl: '',
         year: new Date().getFullYear(), rating: 8.0, ratingCount: 0, views: 0, likes: 0,
         genres: [], isFeatured: false, isOngoing: true, isUpcoming: false, isDubbed: false,
         comingSoonLabelAr: null, releaseDayAr: null, releaseTimeAr: null,
@@ -6540,17 +7036,23 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
       byId.set(work.id, work);
     }
 
-    // Work fields: update only what was sent (aliases accepted).
+    // Work fields: update only what was sent, preserving existing clean title when matched via season suffix
     const setStr = (field, value, max) => {
       if (value !== undefined) work[field] = String(value ?? '').trim().slice(0, max);
     };
     if (input.type !== undefined) work.type = type;
-    setStr('titleAr', input.titleAr, 140);
-    setStr('titleEn', pick(input, 'titleEn'), 140);
+    if (isNewWork || !titleHadSeasonSuffix) {
+      if (pick(input, 'title', 'titleAr', 'name') !== undefined) {
+        work.titleAr = cleanBaseTitle.slice(0, 140) || work.titleAr;
+      }
+      if (input.titleEn !== undefined) {
+        work.titleEn = cleanBaseTitleEn.slice(0, 140) || work.titleEn;
+      }
+    }
     if (!work.titleEn) work.titleEn = work.titleAr;
     setStr('overviewAr', pick(input, 'overviewAr', 'overview'), 2000);
     setStr('posterUrl', input.posterUrl, 2000);
-    setStr('bannerUrl', input.bannerUrl, 2000);
+    setStr('bannerUrl', pick(input, 'bannerUrl', 'backdropUrl'), 2000);
     if (!work.bannerUrl) work.bannerUrl = work.posterUrl || '';
     if (input.year !== undefined) work.year = Number(input.year) || work.year;
     if (input.rating !== undefined) work.rating = clamp(Number(input.rating) || 0, 0, 10);
@@ -6572,30 +7074,71 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
     const time = pick(input, 'releaseTime', 'releaseTimeAr');
     if (time !== undefined) work.releaseTimeAr = time ? String(time) : null;
 
-    for (const t of [work.titleAr, work.titleEn]) { const k = normTitle(t); if (k && !byTitle.has(k)) byTitle.set(k, work); }
+    registerWorkTitles(work);
     if (isNewWork) counts.worksCreated += 1; else counts.worksUpdated += 1;
+
+    work.episodes = work.episodes || [];
+    const existingSeasonsBefore = new Set(work.episodes.map((e) => Number(e.seasonNumber || 1)));
 
     const workResult = {
       id: work.id, titleAr: work.titleAr,
       status: isNewWork ? 'created' : 'updated',
+      totalSeasons: existingSeasonsBefore.size,
+      seasonsAdded: [],
       episodes: { created: 0, updated: 0, skipped: 0 },
     };
     results.push(workResult);
 
     const replace = input.replace !== undefined ? Boolean(input.replace) : globalReplace;
-    const inputEpisodes = Array.isArray(input.episodes) ? input.episodes : [];
-    work.episodes = work.episodes || [];
-    const epIdx = epIndexFor(work);
+    const workDefaultSeasonRaw = pick(input, 'seasonNumber', 'season', 'season_number');
+    const workDefaultSeason = workDefaultSeasonRaw !== undefined
+      ? seedParsePositiveSeason(workDefaultSeasonRaw)
+      : (inferredSeasonFromTitle || 1);
 
-    for (const ein of inputEpisodes) {
-      const seasonNumber = Number(ein?.seasonNumber ?? 1);
-      const number = Number(ein?.number);
-      const epLabel = `موسم ${seasonNumber} حلقة ${ein?.number}`;
-      if (!ein || typeof ein !== 'object' || !Number.isInteger(number) || number < 1 ||
-          !Number.isInteger(seasonNumber) || seasonNumber < 1 || seasonNumber > 99) {
+    // Flatten both `seasons: [{ seasonNumber, episodes }]` and flat `episodes: [...]`
+    const normalizedInputEpisodes = [];
+    if (Array.isArray(input.seasons)) {
+      for (const sObj of input.seasons) {
+        if (!sObj || typeof sObj !== 'object') continue;
+        const sNumRaw = pick(sObj, 'seasonNumber', 'season', 'number', 'season_number');
+        const sNum = sNumRaw !== undefined ? seedParsePositiveSeason(sNumRaw) : workDefaultSeason;
+        const sEps = Array.isArray(sObj.episodes) ? sObj.episodes : [];
+        for (const ein of sEps) {
+          if (!ein || typeof ein !== 'object') {
+            normalizedInputEpisodes.push({ __raw: ein, __season: sNum });
+          } else {
+            const epSeasonRaw = pick(ein, 'seasonNumber', 'season', 'season_number');
+            const finalSeason = epSeasonRaw !== undefined ? seedParsePositiveSeason(epSeasonRaw) : sNum;
+            normalizedInputEpisodes.push({ __raw: ein, __season: finalSeason });
+          }
+        }
+      }
+    }
+    if (Array.isArray(input.episodes)) {
+      for (const ein of input.episodes) {
+        if (!ein || typeof ein !== 'object') {
+          normalizedInputEpisodes.push({ __raw: ein, __season: workDefaultSeason });
+        } else {
+          const epSeasonRaw = pick(ein, 'seasonNumber', 'season', 'season_number');
+          const finalSeason = epSeasonRaw !== undefined ? seedParsePositiveSeason(epSeasonRaw) : workDefaultSeason;
+          normalizedInputEpisodes.push({ __raw: ein, __season: finalSeason });
+        }
+      }
+    }
+
+    const epIdx = epIndexFor(work);
+    const addedSeasonsSet = new Set();
+
+    for (const wrapped of normalizedInputEpisodes) {
+      const ein = wrapped.__raw;
+      const seasonNumber = wrapped.__season;
+      const number = Number(pick(ein || {}, 'number', 'episode', 'episodeNumber'));
+      const epLabel = `موسم ${seasonNumber} حلقة ${ein?.number ?? ein?.episode ?? ''}`;
+      if (!ein || typeof ein !== 'object' || !Number.isSafeInteger(number) || number < 1 ||
+          !Number.isSafeInteger(seasonNumber) || seasonNumber < 1) {
         counts.episodesSkipped += 1;
         workResult.episodes.skipped += 1;
-        errors.push({ work: work.titleAr, episode: epLabel, message: 'رقم موسم أو حلقة غير صالح' });
+        errors.push({ work: work.titleAr, episode: epLabel, message: 'رقم موسم أو حلقة غير صالح (يجب أن يكون رقماً صحيحاً أكبر من 0)' });
         continue;
       }
       const ctx = { work: work.titleAr, episode: epLabel };
@@ -6616,8 +7159,14 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
         };
         work.episodes.push(ep);
         epIdx.set(`${seasonNumber}:${number}`, ep);
+        if (!existingSeasonsBefore.has(seasonNumber) && !addedSeasonsSet.has(seasonNumber)) {
+          addedSeasonsSet.add(seasonNumber);
+          counts.seasonsAdded += 1;
+        }
       }
-      if (ein.titleAr !== undefined) ep.titleAr = String(ein.titleAr).trim() || ep.titleAr;
+      if (ein.titleAr !== undefined || ein.title !== undefined) {
+        ep.titleAr = String(ein.titleAr ?? ein.title).trim() || ep.titleAr;
+      }
       if (ein.durationMin !== undefined) ep.durationMin = Number(ein.durationMin) || ep.durationMin;
       if (ein.thumbnailUrl !== undefined) ep.thumbnailUrl = String(ein.thumbnailUrl);
       if (ein.introStartSec !== undefined) ep.introStartSec = Number(ein.introStartSec) || 0;
@@ -6658,6 +7207,8 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
 
     work.episodes.sort((a, b) =>
       Number(a.seasonNumber || 1) - Number(b.seasonNumber || 1) || Number(a.number) - Number(b.number));
+    workResult.seasonsAdded = Array.from(addedSeasonsSet).sort((a, b) => a - b);
+    workResult.totalSeasons = new Set(work.episodes.map((e) => Number(e.seasonNumber || 1))).size;
   }
 
   recordAudit(req.user, 'admin.seed', 'catalog', null, { ...counts, replace: globalReplace });
@@ -6736,18 +7287,19 @@ app.get('/api/admin/works/:workId', requireAdmin, (req, res) => {
 
 app.post('/api/admin/works', requireAdmin, (req, res) => {
   const b = req.body || {};
-  if (!b.titleAr || !b.type) return res.status(400).json({ error: 'العنوان العربي ونوع العمل مطلوبان' });
+  const unifiedTitle = String(b.titleAr || b.title || b.titleEn || '').trim().slice(0, 140);
+  if (!unifiedTitle || !b.type) return res.status(400).json({ error: 'اسم العمل ونوعه مطلوبان' });
   const id = b.id && isSafeKey(b.id) ? String(b.id) : uid('work');
   if (db.works.some((w) => w.id === id)) return res.status(409).json({ error: 'معرف العمل مستخدم بالفعل' });
 
   const work = {
     id,
     type: ['anime', 'series', 'movie'].includes(b.type) ? b.type : 'anime',
-    titleAr: String(b.titleAr).trim().slice(0, 140),
-    titleEn: String(b.titleEn || b.titleAr).trim().slice(0, 140),
+    titleAr: unifiedTitle,
+    titleEn: String(b.titleEn || unifiedTitle).trim().slice(0, 140),
     overviewAr: String(b.overviewAr || '').trim().slice(0, 2000),
     posterUrl: String(b.posterUrl || '').trim(),
-    bannerUrl: String(b.bannerUrl || b.posterUrl || '').trim(),
+    bannerUrl: String(b.bannerUrl || b.backdropUrl || b.posterUrl || '').trim(),
     year: Number(b.year || new Date().getFullYear()),
     rating: clamp(Number(b.rating || 8.0), 0, 10),
     ratingCount: Number(b.ratingCount || 0),
@@ -6778,11 +7330,19 @@ app.put('/api/admin/works/:workId', requireAdmin, (req, res) => {
 
   // Explicit field allowlist (no mass assignment)
   if (b.type !== undefined && ['anime', 'series', 'movie'].includes(b.type)) work.type = b.type;
+  if (b.title !== undefined && b.titleAr === undefined) {
+    const cleanTitle = String(b.title).trim().slice(0, 140);
+    if (cleanTitle) {
+      work.titleAr = cleanTitle;
+      if (b.titleEn === undefined) work.titleEn = cleanTitle;
+    }
+  }
   if (b.titleAr !== undefined) work.titleAr = String(b.titleAr).trim().slice(0, 140);
   if (b.titleEn !== undefined) work.titleEn = String(b.titleEn).trim().slice(0, 140);
   if (b.overviewAr !== undefined) work.overviewAr = String(b.overviewAr).trim().slice(0, 2000);
   if (b.posterUrl !== undefined) work.posterUrl = String(b.posterUrl).trim();
   if (b.bannerUrl !== undefined) work.bannerUrl = String(b.bannerUrl).trim();
+  else if (b.backdropUrl !== undefined) work.bannerUrl = String(b.backdropUrl).trim();
   if (b.year !== undefined) work.year = Number(b.year) || work.year;
   if (b.rating !== undefined) work.rating = clamp(Number(b.rating) || 0, 0, 10);
   if (Array.isArray(b.genres)) work.genres = b.genres.map((g) => String(g).trim()).filter(Boolean);
@@ -6825,7 +7385,12 @@ app.delete('/api/admin/works/:workId', requireAdmin, (req, res) => {
     }
   }
   for (const key of Object.keys(db.commentsByKey || {})) {
-    if (key === workId || key.startsWith(`${workId}::`)) delete db.commentsByKey[key];
+    if (key === workId || key.startsWith(`${workId}::`)) {
+      for (const c of db.commentsByKey[key] || []) {
+        mongoSoftDelete('comments', c.id, req.user.id);
+      }
+      delete db.commentsByKey[key];
+    }
   }
 
   recordAudit(req.user, 'work.delete', 'work', workId, { titleAr: removed.titleAr });
@@ -7134,7 +7699,7 @@ app.get('/api/admin/users/:userId', requireAdmin, (req, res) => {
   const comments = [];
   for (const [workKey, list] of Object.entries(db.commentsByKey || {})) {
     for (const c of list || []) {
-      if (c.userId === u.id) comments.push(serializeComment(c, workKey, req.user));
+      if (c.userId === u.id) comments.push({ workKey, ...serializeComment(c, workKey, req.user) });
     }
   }
 
@@ -7401,6 +7966,7 @@ app.delete('/api/admin/community/posts/:postId', requireAdmin, (req, res) => {
   const idx = db.community.posts.findIndex((p) => p.id === req.params.postId);
   if (idx === -1) return res.status(404).json({ error: 'المنشور غير موجود' });
   db.community.posts.splice(idx, 1);
+  mongoSoftDelete('community_posts', req.params.postId, req.user.id);
   recordAudit(req.user, 'post.delete', 'post', req.params.postId);
   saveDb();
   res.json({ ok: true, deleted: true });
@@ -7628,12 +8194,16 @@ app.delete('/api/admin/notifications/broadcast/:id', requireAdmin, (req, res) =>
   const idx = (db.broadcastLogs || []).findIndex((b) => b.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'سجل البث غير موجود' });
   db.broadcastLogs.splice(idx, 1);
+  mongoSoftDelete('broadcast_logs', req.params.id, req.user.id);
   recordAudit(req.user, 'broadcast.delete', 'broadcast', req.params.id);
   saveDb();
   res.json({ ok: true, deleted: true });
 });
 
 app.delete('/api/admin/notifications/broadcast', requireAdmin, (req, res) => {
+  for (const b of db.broadcastLogs || []) {
+    mongoSoftDelete('broadcast_logs', b.id, req.user.id);
+  }
   db.broadcastLogs = [];
   recordAudit(req.user, 'broadcast.clear', 'broadcast', 'all');
   saveDb();
@@ -7671,7 +8241,10 @@ app.post('/api/admin/comments/bulk-delete', requireAdmin, (req, res) => {
     if (!isSafeKey(workKey) || !Array.isArray(db.commentsByKey[workKey])) continue;
     const before = db.commentsByKey[workKey].length;
     db.commentsByKey[workKey] = db.commentsByKey[workKey].filter((c) => c.id !== commentId);
-    deleted += before - db.commentsByKey[workKey].length;
+    if (db.commentsByKey[workKey].length < before) {
+      mongoSoftDelete('comments', commentId, req.user.id);
+      deleted += before - db.commentsByKey[workKey].length;
+    }
   }
   recordAudit(req.user, 'comment.bulk_delete', 'comment', 'bulk', { deleted });
   saveDb();
@@ -7696,6 +8269,7 @@ app.delete('/api/admin/comments/:workKey/:commentId', requireAdmin, (req, res) =
   const idx = list.findIndex((c) => c.id === req.params.commentId);
   if (idx === -1) return res.status(404).json({ error: 'التعليق غير موجود' });
   list.splice(idx, 1);
+  mongoSoftDelete('comments', req.params.commentId, req.user.id);
   recordAudit(req.user, 'comment.delete', 'comment', req.params.commentId, { workKey: key });
   saveDb();
   res.json({ ok: true, deleted: true });
@@ -7721,6 +8295,7 @@ app.patch('/api/admin/reports/:reportId', requireAdmin, (req, res) => {
   rep.resolutionNote = String(req.body?.resolutionNote || '').slice(0, 300);
   rep.resolvedBy = req.user.id;
   rep.resolvedAt = nowIso();
+  mongoUpsert('reports', rep.id, rep);
   recordAudit(req.user, 'report.update', 'report', rep.id, { status });
   saveDb();
   res.json({ report: rep });
@@ -7730,6 +8305,7 @@ app.delete('/api/admin/reports/:reportId', requireAdmin, (req, res) => {
   const idx = (db.reports || []).findIndex((r) => r.id === req.params.reportId);
   if (idx === -1) return res.status(404).json({ error: 'البلاغ غير موجود' });
   db.reports.splice(idx, 1);
+  mongoSoftDelete('reports', req.params.reportId, req.user.id);
   recordAudit(req.user, 'report.delete', 'report', req.params.reportId);
   saveDb();
   res.json({ ok: true, deleted: true });
@@ -7774,7 +8350,13 @@ app.patch('/api/admin/config', requireAdmin, (req, res) => {
 app.get('/api/admin/system/db/export', requireAdmin, (req, res) => {
   recordAudit(req.user, 'system.db_export', 'system', 'db');
   res.setHeader('Content-Disposition', `attachment; filename="anivio-backup-${Date.now()}.json"`);
-  res.json(db);
+  const sanitizedExport = {
+    ...db,
+    revokedTokens: [],
+    passwordResets: [],
+    users: (db.users || []).map(({ passwordHash, ...rest }) => rest),
+  };
+  res.json(sanitizedExport);
 });
 
 app.post('/api/admin/system/db/backup', requireAdmin, (req, res) => {
@@ -7805,11 +8387,15 @@ app.post('/api/admin/system/db/restore', requireAdmin, (req, res) => {
   if (!filename.endsWith('.json')) return res.status(400).json({ error: 'اسم ملف النسخة الاحتياطية غير صالح' });
   const fullPath = path.join(BACKUP_DIR, filename);
   if (!fs.existsSync(fullPath)) return res.status(404).json({ error: 'النسخة الاحتياطية غير موجودة' });
-  const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-  db = parsed;
-  persistDbSync(db);
-  recordAudit(req.user, 'system.db_restore', 'system', filename);
-  res.json({ ok: true, restoredFrom: filename });
+  try {
+    const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+    db = normalizeDbObject(parsed);
+    persistDbSync(db);
+    recordAudit(req.user, 'system.db_restore', 'system', filename);
+    res.json({ ok: true, restoredFrom: filename });
+  } catch (err) {
+    return res.status(400).json({ error: 'ملف النسخة الاحتياطية تالف أو غير صالح' });
+  }
 });
 
 app.post('/api/admin/system/db/reset', requireAdmin, (req, res) => {
@@ -7819,6 +8405,29 @@ app.post('/api/admin/system/db/reset', requireAdmin, (req, res) => {
   db = createInitialDb();
   persistDbSync(db);
   res.json({ ok: true, reset: true });
+});
+
+app.post('/api/admin/restore/:collection/:id', requireAdmin, async (req, res) => {
+  try {
+    const allowed = new Set(['users', 'works', 'comments', 'community_posts', 'community_polls', 'reports']);
+    const col = String(req.params.collection || '');
+    const id = String(req.params.id || '');
+    if (!allowed.has(col)) return res.status(400).json({ error: 'مجموعة غير صالحة للاستعادة' });
+    if (!mongoDb) return res.status(503).json({ error: 'قاعدة بيانات MongoDB غير متصلة حالياً' });
+
+    const result = await mongoDb.collection(col).findOneAndUpdate(
+      { _id: id, deletedAt: { $ne: null } },
+      { $set: { deletedAt: null }, $unset: { deletedBy: '' } },
+      { returnDocument: 'after' }
+    );
+    if (!result) return res.status(404).json({ error: 'العنصر المحذوف غير موجود' });
+    await hydrateFromMongo(mongoDb);
+    recordAudit(req.user, 'system.restore', col, id);
+    return res.json({ ok: true, restored: true, collection: col, id });
+  } catch (err) {
+    console.error('[Anivio Restore Error]', err);
+    return res.status(500).json({ error: 'فشلت استعادة العنصر' });
+  }
 });
 
 // ============================================================================
@@ -7834,24 +8443,6 @@ app.use((err, _req, res, _next) => {
   }
   console.error('[Anivio Error]', err);
   return res.status(500).json({ error: 'حدث خطأ داخلي في السيرفر' });
-});
-
-app.post('/api/admin/restore/:collection/:id', requireAdmin, async (req, res) => {
-  const allowed = new Set(['users', 'works', 'comments', 'community_posts', 'community_polls']);
-  const col = String(req.params.collection || '');
-  const id = String(req.params.id || '');
-  if (!allowed.has(col)) return res.status(400).json({ error: 'مجموعة غير صالحة للاستعادة' });
-  if (!mongoDb) return res.status(503).json({ error: 'قاعدة بيانات MongoDB غير متصلة حالياً' });
-
-  const result = await mongoDb.collection(col).findOneAndUpdate(
-    { _id: id, deletedAt: { $ne: null } },
-    { $set: { deletedAt: null }, $unset: { deletedBy: '' } },
-    { returnDocument: 'after' }
-  );
-  if (!result) return res.status(404).json({ error: 'العنصر المحذوف غير موجود' });
-  await hydrateFromMongo(mongoDb);
-  recordAudit(req.user, 'system.restore', col, id);
-  res.json({ ok: true, restored: true, collection: col, id });
 });
 
 if (require.main === module) {
