@@ -2289,7 +2289,7 @@ $('worksGrid').addEventListener('click', function(ev){
   else if (act === 'dubbed') quickToggle(w, 'dubbed',
     'عُيّن «' + w.titleAr + '» كمدبلج.', 'أُلغي وسم المدبلج عن «' + w.titleAr + '».');
   else if (act === 'del') {
-    if (!confirm('حذف «' + w.titleAr + '»؟\nسيُحذف العمل مع كل مواسمه وحلقاته وسيرفراته (' +
+    if (!confirm('حذف «' + w.titleAr + '»؟\\nسيُحذف العمل مع كل مواسمه وحلقاته وسيرفراته (' +
         (w.episodesCount || 0) + ' حلقة) ولا يمكن التراجع عن الحذف.')) return;
     api('DELETE', '/api/admin/works/' + enc(id)).then(function(){
       toast('تم حذف «' + w.titleAr + '» من الكتالوج.', true);
@@ -2492,7 +2492,7 @@ $('episodesList').addEventListener('click', function(ev){
   if (act === 'servers') openServers(ep);
   else if (act === 'edit') openEpForm(ep);
   else if (act === 'del') {
-    if (!confirm('حذف الحلقة؟\nستُحذف هذه الحلقة مع سيرفراتها نهائياً.')) return;
+    if (!confirm('حذف الحلقة؟\\nستُحذف هذه الحلقة مع سيرفراتها نهائياً.')) return;
     api('DELETE', '/api/admin/works/' + enc(currentWork.id) + '/episodes/' + enc(id))
       .then(function(){
         toast('حُذفت الحلقة.', true);
@@ -2924,7 +2924,7 @@ $('postsList').addEventListener('click', function(ev){
   else if (act === 'replies') openReplies(p);
   else if (act === 'edit') openPostForm(p);
   else if (act === 'del') {
-    if (!confirm('حذف المنشور؟\nسيُحذف «' + p.title + '» مع جميع ردوده نهائياً. ' +
+    if (!confirm('حذف المنشور؟\\nسيُحذف «' + p.title + '» مع جميع ردوده نهائياً. ' +
         'إن أردت إخفاءه فقط فاستخدم زر «إخفاء» بدلاً من الحذف.')) return;
     api('DELETE', '/api/admin/community/posts/' + enc(id)).then(function(){
       toast('تم حذف المنشور نهائياً.', true);
@@ -3133,7 +3133,7 @@ $('pollsList').addEventListener('click', function(ev){
       loadPolls();
     }).catch(fail);
   } else if (act === 'addopt') {
-    var label = prompt('إضافة خيار جديد للتصويت\nاكتب اسم الخيار...', '');
+    var label = prompt('إضافة خيار جديد للتصويت\\nاكتب اسم الخيار...', '');
     if (label == null || !label.trim()) return;
     api('POST', base + '/options', { label: label.trim() }).then(function(){
       toast('أُضيف الخيار.', true);
@@ -3148,14 +3148,14 @@ $('pollsList').addEventListener('click', function(ev){
   } else if (act === 'edit') {
     openPollForm(p);
   } else if (act === 'reset') {
-    if (!confirm('تصفير الأصوات؟\nستُمسح كل أصوات «' + p.question + '» (' +
+    if (!confirm('تصفير الأصوات؟\\nستُمسح كل أصوات «' + p.question + '» (' +
         (p.totalVotes || 0) + ' صوت) ويبدأ العد من الصفر.')) return;
     api('POST', base + '/reset', {}).then(function(){
       toast('تم تصفير أصوات التصويت.', true);
       loadPolls();
     }).catch(fail);
   } else if (act === 'del') {
-    if (!confirm('حذف التصويت؟\nسيُحذف «' + p.question + '» مع كل أصواته نهائياً.')) return;
+    if (!confirm('حذف التصويت؟\\nسيُحذف «' + p.question + '» مع كل أصواته نهائياً.')) return;
     api('DELETE', base).then(function(){
       toast('تم حذف التصويت.', true);
       loadPolls();
@@ -3304,7 +3304,7 @@ $('commentsList').addEventListener('click', function(ev){
       loadComments();
     }).catch(fail);
   } else {
-    if (!confirm('حذف التعليق؟\nسيُحذف هذا التعليق نهائياً ولا يمكن التراجع.')) return;
+    if (!confirm('حذف التعليق؟\\nسيُحذف هذا التعليق نهائياً ولا يمكن التراجع.')) return;
     api('DELETE', base).then(function(){
       toast('تم حذف التعليق.', true);
       delete commentSelected[workKey + '|' + id];
@@ -3634,8 +3634,8 @@ $('inspectorBody').addEventListener('click', function(ev){
     }).catch(fail);
   } else if (act === 'ban') {
     var msg = u.isBanned
-      ? 'فك الحظر عن ' + u.displayName + '؟\nسيستعيد العضو إمكانية استخدام التطبيق.'
-      : 'حظر ' + u.displayName + '؟\nلن يستطيع العضو استخدام التطبيق حتى تفك الحظر عنه.';
+      ? 'فك الحظر عن ' + u.displayName + '؟\\nسيستعيد العضو إمكانية استخدام التطبيق.'
+      : 'حظر ' + u.displayName + '؟\\nلن يستطيع العضو استخدام التطبيق حتى تفك الحظر عنه.';
     if (!confirm(msg)) return;
     var reason = u.isBanned ? '' : (prompt('سبب الحظر (اختياري):', 'مخالفة سياسات المنصة') || '');
     api('PATCH', base + '/ban', { isBanned: !u.isBanned, reason: reason }).then(function(){
@@ -3724,7 +3724,7 @@ $('nfSendBtn').addEventListener('click', function(){
   var title = $('nfTitle').value.trim();
   var body = $('nfBody').value.trim();
   if (!title || !body) { toast('اكتب عنوان الإشعار ونصّه أولاً.', false); return; }
-  if (!confirm('إرسال الإشعار؟\nسيصل هذا الإشعار إلى جميع مستخدمي التطبيق فوراً ولا يمكن سحبه من أجهزتهم.')) return;
+  if (!confirm('إرسال الإشعار؟\\nسيصل هذا الإشعار إلى جميع مستخدمي التطبيق فوراً ولا يمكن سحبه من أجهزتهم.')) return;
   api('POST', '/api/admin/notifications/broadcast', {
     title: title, body: body, category: 'system',
     workId: $('nfWork').value || null,
@@ -3740,7 +3740,7 @@ $('nfSendBtn').addEventListener('click', function(){
 $('nfHistory').addEventListener('click', function(ev){
   var b = ev.target.closest('button[data-bcastdel]');
   if (!b) return;
-  if (!confirm('حذف الإشعار؟\nسيُحذف هذا الإشعار من السجل.')) return;
+  if (!confirm('حذف الإشعار؟\\nسيُحذف هذا الإشعار من السجل.')) return;
   api('DELETE', '/api/admin/notifications/broadcast/' + enc(b.getAttribute('data-bcastdel')))
     .then(function(){
       toast('حُذف الإشعار من السجل.', true);
@@ -3748,7 +3748,7 @@ $('nfHistory').addEventListener('click', function(ev){
     }).catch(fail);
 });
 $('nfClearBtn').addEventListener('click', function(){
-  if (!confirm('مسح كل الإشعارات؟\nسيُحذف سجل الإشعارات بالكامل.')) return;
+  if (!confirm('مسح كل الإشعارات؟\\nسيُحذف سجل الإشعارات بالكامل.')) return;
   api('DELETE', '/api/admin/notifications/broadcast').then(function(){
     toast('تم مسح جميع الإشعارات.', true);
     loadBroadcasts();
@@ -3879,7 +3879,7 @@ $('loginPass').addEventListener('keydown', function(ev){
   if (ev.key === 'Enter') $('loginBtn').click();
 });
 $('logoutBtn').addEventListener('click', function(){
-  if (!confirm('تسجيل خروج الإدارة؟\nستخرج من حسابك وتعود إلى شاشة الدخول.')) return;
+  if (!confirm('تسجيل خروج الإدارة؟\\nستخرج من حسابك وتعود إلى شاشة الدخول.')) return;
   var done = function(){ forceLogin(''); toast('سُجّل الخروج', true); };
   if (!token) { done(); return; }
   api('POST', '/api/auth/logout', {}).then(done).catch(done);
