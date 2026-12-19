@@ -6571,7 +6571,7 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
     const time = pick(input, 'releaseTime', 'releaseTimeAr');
     if (time !== undefined) work.releaseTimeAr = time ? String(time) : null;
 
-    byTitleType.set(titleKey(work.titleAr, work.type), work);
+    byTitle.set(titleKey(work.titleAr, work.type), work);
     if (isNewWork) counts.worksCreated += 1; else counts.worksUpdated += 1;
 
     const workResult = {
