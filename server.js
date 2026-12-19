@@ -48,9 +48,9 @@ process.on('uncaughtException', (err) => {
 // ============================================================================
 const APP_UPDATE_CONFIG = Object.freeze({
   // عند كل تحديث جديد: ارفع latest_version (مثلاً 1.2.1 أو 1.3.0) وارفع build_number (+1)
-  latest_version: '1.2.5',
-  build_number: 3004,
-  download_url: 'https://github.com/anime-creteive/anivio-releases/releases/download/v1.2.5/anivio-arm64.apk',
+  latest_version: '1.2.6',
+  build_number: 3005,
+  download_url: 'https://github.com/anime-creteive/anivio-releases/releases/download/v1.2.6/anivio-arm64.apk',
   force_update: false,
   notes: 'تحسينات في الأداء وسلاسة التصفح وإصلاحات عامة.',
 });
