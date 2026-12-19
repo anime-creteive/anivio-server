@@ -2289,7 +2289,7 @@ $('worksGrid').addEventListener('click', function(ev){
   else if (act === 'dubbed') quickToggle(w, 'dubbed',
     'عُيّن «' + w.titleAr + '» كمدبلج.', 'أُلغي وسم المدبلج عن «' + w.titleAr + '».');
   else if (act === 'del') {
-    if (!confirm('حذف «' + w.titleAr + '»؟\\nسيُحذف العمل مع كل مواسمه وحلقاته وسيرفراته (' +
+    if (!askConfirm('حذف «' + w.titleAr + '»؟\\nسيُحذف العمل مع كل مواسمه وحلقاته وسيرفراته (' +
         (w.episodesCount || 0) + ' حلقة) ولا يمكن التراجع عن الحذف.')) return;
     api('DELETE', '/api/admin/works/' + enc(id)).then(function(){
       toast('تم حذف «' + w.titleAr + '» من الكتالوج.', true);
@@ -2464,7 +2464,7 @@ $('episodesList').addEventListener('click', function(ev){
   if (sBtn) {
     var season = Number(sBtn.getAttribute('data-season'));
     if (sBtn.getAttribute('data-seasonact') === 'delete') {
-      if (!confirm('حذف الموسم ' + season + ' بكل حلقاته نهائياً؟')) return;
+      if (!askConfirm('حذف الموسم ' + season + ' بكل حلقاته نهائياً؟')) return;
       api('DELETE', '/api/admin/works/' + enc(currentWork.id) + '/seasons/' + season)
         .then(function(d){
           toast('حُذف الموسم (' + d.removed + ' حلقة).', true);
@@ -2492,7 +2492,7 @@ $('episodesList').addEventListener('click', function(ev){
   if (act === 'servers') openServers(ep);
   else if (act === 'edit') openEpForm(ep);
   else if (act === 'del') {
-    if (!confirm('حذف الحلقة؟\\nستُحذف هذه الحلقة مع سيرفراتها نهائياً.')) return;
+    if (!askConfirm('حذف الحلقة؟\\nستُحذف هذه الحلقة مع سيرفراتها نهائياً.')) return;
     api('DELETE', '/api/admin/works/' + enc(currentWork.id) + '/episodes/' + enc(id))
       .then(function(){
         toast('حُذفت الحلقة.', true);
@@ -2690,7 +2690,7 @@ $('manualList').addEventListener('click', function(ev){
   var s = manualServers[i];
   if (!s) return;
   if (b.getAttribute('data-manualact') === 'del') {
-    if (!confirm('حذف السيرفر اليدوي «' + (s.name || '') + '»؟ سيُحذف نهائياً عند حفظ الخانات.')) return;
+    if (!askConfirm('حذف السيرفر اليدوي «' + (s.name || '') + '»؟ سيُحذف نهائياً عند حفظ الخانات.')) return;
     manualServers.splice(i, 1);
     renderManualServers();
     toast('حُذف من القائمة، اضغط «حفظ الخانات» للتثبيت.', true);
@@ -2924,7 +2924,7 @@ $('postsList').addEventListener('click', function(ev){
   else if (act === 'replies') openReplies(p);
   else if (act === 'edit') openPostForm(p);
   else if (act === 'del') {
-    if (!confirm('حذف المنشور؟\\nسيُحذف «' + p.title + '» مع جميع ردوده نهائياً. ' +
+    if (!askConfirm('حذف المنشور؟\\nسيُحذف «' + p.title + '» مع جميع ردوده نهائياً. ' +
         'إن أردت إخفاءه فقط فاستخدم زر «إخفاء» بدلاً من الحذف.')) return;
     api('DELETE', '/api/admin/community/posts/' + enc(id)).then(function(){
       toast('تم حذف المنشور نهائياً.', true);
@@ -3140,7 +3140,7 @@ $('pollsList').addEventListener('click', function(ev){
       loadPolls();
     }).catch(fail);
   } else if (act === 'delopt') {
-    if (!confirm('حذف هذا الخيار مع أصواته؟')) return;
+    if (!askConfirm('حذف هذا الخيار مع أصواته؟')) return;
     api('DELETE', base + '/options/' + enc(b.getAttribute('data-opt'))).then(function(){
       toast('حُذف الخيار.', true);
       loadPolls();
@@ -3148,14 +3148,14 @@ $('pollsList').addEventListener('click', function(ev){
   } else if (act === 'edit') {
     openPollForm(p);
   } else if (act === 'reset') {
-    if (!confirm('تصفير الأصوات؟\\nستُمسح كل أصوات «' + p.question + '» (' +
+    if (!askConfirm('تصفير الأصوات؟\\nستُمسح كل أصوات «' + p.question + '» (' +
         (p.totalVotes || 0) + ' صوت) ويبدأ العد من الصفر.')) return;
     api('POST', base + '/reset', {}).then(function(){
       toast('تم تصفير أصوات التصويت.', true);
       loadPolls();
     }).catch(fail);
   } else if (act === 'del') {
-    if (!confirm('حذف التصويت؟\\nسيُحذف «' + p.question + '» مع كل أصواته نهائياً.')) return;
+    if (!askConfirm('حذف التصويت؟\\nسيُحذف «' + p.question + '» مع كل أصواته نهائياً.')) return;
     api('DELETE', base).then(function(){
       toast('تم حذف التصويت.', true);
       loadPolls();
@@ -3304,7 +3304,7 @@ $('commentsList').addEventListener('click', function(ev){
       loadComments();
     }).catch(fail);
   } else {
-    if (!confirm('حذف التعليق؟\\nسيُحذف هذا التعليق نهائياً ولا يمكن التراجع.')) return;
+    if (!askConfirm('حذف التعليق؟\\nسيُحذف هذا التعليق نهائياً ولا يمكن التراجع.')) return;
     api('DELETE', base).then(function(){
       toast('تم حذف التعليق.', true);
       delete commentSelected[workKey + '|' + id];
@@ -3318,7 +3318,7 @@ $('commentBulkBtn').addEventListener('click', function(){
     return { workKey: parts[0], commentId: parts.slice(1).join('|') };
   });
   if (!items.length) return;
-  if (!confirm('حذف ' + items.length + ' تعليق محدد نهائياً؟')) return;
+  if (!askConfirm('حذف ' + items.length + ' تعليق محدد نهائياً؟')) return;
   api('POST', '/api/admin/comments/bulk-delete', { items: items }).then(function(d){
     toast('حُذف ' + d.deleted + ' تعليق.', true);
     commentSelected = {};
@@ -3636,7 +3636,7 @@ $('inspectorBody').addEventListener('click', function(ev){
     var msg = u.isBanned
       ? 'فك الحظر عن ' + u.displayName + '؟\\nسيستعيد العضو إمكانية استخدام التطبيق.'
       : 'حظر ' + u.displayName + '؟\\nلن يستطيع العضو استخدام التطبيق حتى تفك الحظر عنه.';
-    if (!confirm(msg)) return;
+    if (!askConfirm(msg)) return;
     var reason = u.isBanned ? '' : (prompt('سبب الحظر (اختياري):', 'مخالفة سياسات المنصة') || '');
     api('PATCH', base + '/ban', { isBanned: !u.isBanned, reason: reason }).then(function(){
       toast(u.isBanned ? 'تم فك الحظر عن ' + u.displayName + '.'
@@ -3662,19 +3662,19 @@ $('inspectorBody').addEventListener('click', function(ev){
   } else if (act === 'resetPass') {
     var np = $('mNewPass').value;
     if (np.length < 6) { toast('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل', false); return; }
-    if (!confirm('تعيين كلمة مرور جديدة لهذا العضو وإنهاء جلساته؟')) return;
+    if (!askConfirm('تعيين كلمة مرور جديدة لهذا العضو وإنهاء جلساته؟')) return;
     api('POST', base + '/reset-password', { newPassword: np }).then(function(){
       $('mNewPass').value = '';
       toast('عُيّنت كلمة المرور الجديدة.', true);
     }).catch(fail);
   } else if (act === 'revoke') {
-    if (!confirm('إنهاء كل جلسات هذا العضو؟ سيحتاج تسجيل الدخول مجدداً.')) return;
+    if (!askConfirm('إنهاء كل جلسات هذا العضو؟ سيحتاج تسجيل الدخول مجدداً.')) return;
     api('POST', base + '/revoke-sessions', {}).then(function(){
       toast('أُنهيت كل الجلسات.', true);
       openMember(u.id);
     }).catch(fail);
   } else if (act === 'delete') {
-    if (!confirm('حذف العضو «' + u.displayName + '» نهائياً؟ لا يمكن التراجع.')) return;
+    if (!askConfirm('حذف العضو «' + u.displayName + '» نهائياً؟ لا يمكن التراجع.')) return;
     api('DELETE', base).then(function(){
       toast('حُذف العضو.', true);
       $('memberInspector').classList.add('hidden');
@@ -3724,7 +3724,7 @@ $('nfSendBtn').addEventListener('click', function(){
   var title = $('nfTitle').value.trim();
   var body = $('nfBody').value.trim();
   if (!title || !body) { toast('اكتب عنوان الإشعار ونصّه أولاً.', false); return; }
-  if (!confirm('إرسال الإشعار؟\\nسيصل هذا الإشعار إلى جميع مستخدمي التطبيق فوراً ولا يمكن سحبه من أجهزتهم.')) return;
+  if (!askConfirm('إرسال الإشعار؟\\nسيصل هذا الإشعار إلى جميع مستخدمي التطبيق فوراً ولا يمكن سحبه من أجهزتهم.')) return;
   api('POST', '/api/admin/notifications/broadcast', {
     title: title, body: body, category: 'system',
     workId: $('nfWork').value || null,
@@ -3740,7 +3740,7 @@ $('nfSendBtn').addEventListener('click', function(){
 $('nfHistory').addEventListener('click', function(ev){
   var b = ev.target.closest('button[data-bcastdel]');
   if (!b) return;
-  if (!confirm('حذف الإشعار؟\\nسيُحذف هذا الإشعار من السجل.')) return;
+  if (!askConfirm('حذف الإشعار؟\\nسيُحذف هذا الإشعار من السجل.')) return;
   api('DELETE', '/api/admin/notifications/broadcast/' + enc(b.getAttribute('data-bcastdel')))
     .then(function(){
       toast('حُذف الإشعار من السجل.', true);
@@ -3748,7 +3748,7 @@ $('nfHistory').addEventListener('click', function(ev){
     }).catch(fail);
 });
 $('nfClearBtn').addEventListener('click', function(){
-  if (!confirm('مسح كل الإشعارات؟\\nسيُحذف سجل الإشعارات بالكامل.')) return;
+  if (!askConfirm('مسح كل الإشعارات؟\\nسيُحذف سجل الإشعارات بالكامل.')) return;
   api('DELETE', '/api/admin/notifications/broadcast').then(function(){
     toast('تم مسح جميع الإشعارات.', true);
     loadBroadcasts();
@@ -3787,6 +3787,7 @@ $('seedFile').addEventListener('change', function(){
   reader.onerror = function(){ toast('تعذّرت قراءة الملف', false); };
   reader.readAsText(f);
 });
+window.__armed={};function askConfirm(msg){var k=msg;if(window.__armed[k]&&Date.now()-window.__armed[k]<8000){delete window.__armed[k];return true;}window.__armed[k]=Date.now();toast(msg+' — اضغط مرة أخرى للتأكيد');return false;}
 function seedStat(v, t){
   return '<div class="stat" style="cursor:default"><div class="v">' + v + '</div><div class="t">' + esc(t) + '</div></div>';
 }
@@ -3879,7 +3880,7 @@ $('loginPass').addEventListener('keydown', function(ev){
   if (ev.key === 'Enter') $('loginBtn').click();
 });
 $('logoutBtn').addEventListener('click', function(){
-  if (!confirm('تسجيل خروج الإدارة؟\\nستخرج من حسابك وتعود إلى شاشة الدخول.')) return;
+  if (!askConfirm('تسجيل خروج الإدارة؟\\nستخرج من حسابك وتعود إلى شاشة الدخول.')) return;
   var done = function(){ forceLogin(''); toast('سُجّل الخروج', true); };
   if (!token) { done(); return; }
   api('POST', '/api/auth/logout', {}).then(done).catch(done);
