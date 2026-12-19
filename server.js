@@ -6473,12 +6473,14 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
 
   // Indexes built once: no per-item full scans.
   const byId = new Map();
-  const byTitleType = new Map();
-  const titleKey = (titleAr, type) => `${String(titleAr || '').trim().toLowerCase()}|${type}`;
+  const byTitle = new Map();
+  const normTitle = (t) => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase();
   for (const w of db.works) {
     byId.set(w.id, w);
-    const k = titleKey(w.titleAr, w.type);
-    if (!byTitleType.has(k)) byTitleType.set(k, w);
+    for (const t of [w.titleAr, w.titleEn]) {
+      const k = normTitle(t);
+      if (k && !byTitle.has(k)) byTitle.set(k, w);
+    }
   }
   const epIndexByWork = new Map();
   const epIndexFor = (work) => {
@@ -6513,7 +6515,7 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
     }
     let work = null;
     if (input.id && byId.has(String(input.id))) work = byId.get(String(input.id));
-    else if (input.titleAr) work = byTitleType.get(titleKey(input.titleAr, type)) || null;
+    else work = byTitle.get(normTitle(input.titleAr)) || byTitle.get(normTitle(input.titleEn)) || null;
 
     if (!work && !String(input.titleAr || '').trim()) {
       counts.worksSkipped += 1;
