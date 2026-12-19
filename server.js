@@ -94,7 +94,7 @@ const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const app = express();
 app.disable('x-powered-by');
 app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ============================================================================
@@ -1546,6 +1546,7 @@ details.player .body{padding:0 14px 14px}
   <button data-tab="community">المجتمع</button>
   <button data-tab="members">الأعضاء</button>
   <button data-tab="notifications">الإشعارات</button>
+  <button data-tab="seed">البذر</button>
   <button data-tab="guide">الدليل</button>
 </nav>
 
@@ -1890,6 +1891,28 @@ details.player .body{padding:0 14px 14px}
     <div id="nfHistory"></div>
   </section>
 
+
+  <!-- ===== البذر ===== -->
+  <section id="tab-seed" class="tabpage hidden">
+    <div class="card">
+      <h2>بذر الأعمال والحلقات</h2>
+      <p class="meta" style="margin-bottom:12px">الصق JSON أو ارفع ملف .json لإضافة أعمال وحلقات وروابط مشغلات دفعة واحدة. العمل الموجود يُحدَّث بالعنوان العربي والنوع (أو بالمعرف)، والحلقة الموجودة تُحدَّث بالموسم والرقم، والروابط تُدمج دون حذف الموجود إلا عند تفعيل الاستبدال.</p>
+      <div class="row">
+        <button id="seedTemplateBtn" class="fixed">قالب مثال</button>
+        <label class="fixed" style="margin:0">رفع ملف JSON
+          <input id="seedFile" type="file" accept=".json,application/json" style="margin-top:6px">
+        </label>
+      </div>
+      <label>بيانات البذر (JSON)</label>
+      <textarea id="seedJson" rows="16" dir="ltr" spellcheck="false" placeholder='{"works":[{"titleAr":"...","type":"anime","episodes":[{"seasonNumber":1,"number":1,"playerUrls":{"uqload_1080":"https://..."}}]}]}'></textarea>
+      <label class="check"><input type="checkbox" id="seedReplace"> استبدال روابط الحلقات الموجودة بدل دمجها</label>
+      <div style="height:14px"></div>
+      <button id="seedBtn" class="primary" style="width:100%">بذر الآن</button>
+      <p class="meta hidden" id="seedProgress" style="margin-top:10px">جارٍ البذر...</p>
+    </div>
+    <div id="seedResult"></div>
+  </section>
+
   <!-- ===== الدليل ===== -->
   <section id="tab-guide" class="tabpage hidden">
     <h2>دليل المشرف</h2>
@@ -1903,6 +1926,8 @@ details.player .body{padding:0 14px 14px}
       <p class="meta">قائمة الأعضاء ومن هو متصل الآن، وملف كل عضو بنشاطه، مع الحظر والشارات والإشعار الخاص.</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">الإشعارات</h3>
       <p class="meta">إرسال إشعار لجميع المستخدمين، ومراجعة الإشعارات التي أُرسلت.</p></div>
+    <div class="card"><h3 class="sec" style="margin-top:0">البذر</h3>
+      <p class="meta">إضافة أعمال وحلقات وروابط دفعة واحدة بلصق JSON أو رفع ملف. الموجود يُحدَّث ولا يُكرَّر، والروابط تُدمج ما لم تفعّل الاستبدال.</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">خانات المشغلات والجودات</h3>
       <p class="meta">لكل حلقة 105 خانات مشغلات (بما فيها uqload وDoodStream). ضع رابط المشاهدة والتحميل وروابط كل جودة 1080p–240p في خانة المشغل، وسيسبّق التطبيق مولدات الجودة التي يختارها المستخدم ويبدأ الأسرع. الخوادم اليدوية خارج الخانات لا تُمس عند الحفظ.</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">معنى الألوان</h3>
@@ -3728,6 +3753,96 @@ $('nfClearBtn').addEventListener('click', function(){
     toast('تم مسح جميع الإشعارات.', true);
     loadBroadcasts();
   }).catch(fail);
+});
+
+
+/* ===== البذر ===== */
+var SEED_TEMPLATE = {
+  works: [{
+    titleAr: 'اسم العمل', titleEn: 'Work Name', type: 'anime', year: 2026,
+    overviewAr: 'قصة العمل', posterUrl: 'https://example.com/poster.jpg',
+    bannerUrl: 'https://example.com/banner.jpg', genres: ['أكشن'],
+    ongoing: true, upcoming: false, featured: false, dubbed: false,
+    rating: 8.5, releaseDay: 'السبت', releaseTime: '21:00',
+    episodes: [{
+      seasonNumber: 1, number: 1, titleAr: 'الحلقة 1', durationMin: 24, isNew: true,
+      playerUrls: { uqload: 'https://uqload.example/e/xxxx', uqload_1080: 'https://uqload.example/e/xxxx', uqload_720: 'https://uqload.example/e/yyyy' },
+      downloadUrls: { uqload_1080: 'https://uqload.example/d/xxxx', uqload_240: 'https://uqload.example/d/zzzz' },
+      servers: [{ name: 'uqload', quality: '1080p', url: 'https://uqload.example/e/xxxx', downloadUrl: 'https://uqload.example/d/xxxx', playerId: 'uqload', isWebEmbed: true, referer: '' }]
+    }]
+  }]
+};
+$('seedTemplateBtn').addEventListener('click', function(){
+  $('seedJson').value = JSON.stringify(SEED_TEMPLATE, null, 2);
+  toast('وُضع قالب المثال، عدّله ثم اضغط بذر الآن', true);
+});
+$('seedFile').addEventListener('change', function(){
+  var f = $('seedFile').files && $('seedFile').files[0];
+  if (!f) return;
+  var reader = new FileReader();
+  reader.onload = function(){
+    $('seedJson').value = String(reader.result || '');
+    toast('قُرئ الملف: ' + f.name, true);
+  };
+  reader.onerror = function(){ toast('تعذّرت قراءة الملف', false); };
+  reader.readAsText(f);
+});
+function seedStat(v, t){
+  return '<div class="stat" style="cursor:default"><div class="v">' + v + '</div><div class="t">' + esc(t) + '</div></div>';
+}
+function renderSeedResult(d){
+  var c = d.counts || {};
+  var html = '<div class="card"><h2>نتيجة البذر</h2><div class="statgrid">' +
+    seedStat(c.worksCreated || 0, 'عمل أُنشئ') +
+    seedStat(c.worksUpdated || 0, 'عمل حُدّث') +
+    seedStat(c.worksSkipped || 0, 'عمل تُخطّي') +
+    seedStat(c.episodesCreated || 0, 'حلقة أُنشئت') +
+    seedStat(c.episodesUpdated || 0, 'حلقة حُدّثت') +
+    seedStat(c.episodesSkipped || 0, 'حلقة تُخطّيت') +
+    seedStat(c.linksApplied || 0, 'رابط طُبّق') +
+    seedStat(c.serversApplied || 0, 'سيرفر طُبّق') +
+    seedStat((d.errors || []).length, 'خطأ') +
+    '</div>';
+  (d.results || []).forEach(function(r){
+    var e = r.episodes || {};
+    html += '<div class="ep"><span class="num">' + esc(r.status === 'created' ? 'جديد' : (r.status === 'updated' ? 'تحديث' : 'تخطي')) + '</span>' +
+      '<div style="flex:1"><div style="font-weight:700">' + esc(r.titleAr || r.id || '') + '</div>' +
+      '<div class="meta">حلقات: ' + (e.created || 0) + ' جديدة، ' + (e.updated || 0) + ' محدثة، ' + (e.skipped || 0) + ' متخطاة</div></div></div>';
+  });
+  if ((d.errors || []).length) {
+    html += '<h3 class="sec">الأخطاء</h3>' + d.errors.map(function(x){
+      return '<div class="ep"><span class="badge err">خطأ</span><div style="flex:1">' +
+        esc([x.work, x.episode].filter(Boolean).join(' — ')) +
+        '<div class="meta">' + esc(x.message || '') + '</div></div></div>';
+    }).join('');
+  }
+  html += '</div>';
+  $('seedResult').innerHTML = html;
+}
+$('seedBtn').addEventListener('click', function(){
+  var text = $('seedJson').value.trim();
+  if (!text) { toast('الصق JSON أو ارفع ملفاً أولاً', false); return; }
+  var payload;
+  try { payload = JSON.parse(text); }
+  catch (e) { toast('JSON غير صالح: ' + e.message, false); return; }
+  if (Array.isArray(payload)) payload = { works: payload };
+  if (payload && !Array.isArray(payload.works)) payload = { works: [payload] };
+  payload.replace = $('seedReplace').checked;
+  var btn = $('seedBtn');
+  btn.disabled = true;
+  $('seedProgress').classList.remove('hidden');
+  $('seedResult').innerHTML = '';
+  api('POST', '/api/admin/seed', payload).then(function(d){
+    renderSeedResult(d);
+    var c = d.counts || {};
+    toast('اكتمل البذر: ' + (c.episodesCreated || 0) + ' حلقة جديدة، ' + (c.episodesUpdated || 0) + ' محدثة', !(d.errors || []).length);
+    loadedTabs.content = false;
+    works = [];
+    ensureWorks().catch(function(){});
+  }).catch(fail).then(function(){
+    btn.disabled = false;
+    $('seedProgress').classList.add('hidden');
+  });
 });
 
 /* ===== الدخول والخروج ===== */
@@ -6260,6 +6375,293 @@ app.post('/api/community/polls/:pollId/vote', requireAuth, (req, res) => {
 // ============================================================================
 
 // --- 13.1 Overview KPIs ---
+// --- 13.1.5 Seeding (بذر): bulk upsert works + episodes + player links ---
+const SEED_PLAYER_SET = new Set(PLAYER_IDS);
+const SEED_QUALITIES = new Set([1080, 720, 480, 360, 320, 240]);
+
+function seedPlayerKeyValid(key) {
+  // pid or pid_<quality> / pid_<quality>p ; pid itself may contain '.' (ok.ru)
+  if (SEED_PLAYER_SET.has(key)) return true;
+  const m = /^(.+)_(\d{3,4})p?$/.exec(key);
+  return Boolean(m && SEED_PLAYER_SET.has(m[1]) && SEED_QUALITIES.has(Number(m[2])));
+}
+
+function seedCleanUrlMap(map, ctx, errors, counts) {
+  const out = {};
+  if (map == null) return out;
+  if (typeof map !== 'object' || Array.isArray(map)) {
+    errors.push({ ...ctx, message: 'playerUrls/downloadUrls يجب أن تكون كائناً' });
+    return out;
+  }
+  for (const [k, v] of Object.entries(map)) {
+    const key = String(k).trim();
+    if (!seedPlayerKeyValid(key)) {
+      counts.linksSkipped += 1;
+      errors.push({ ...ctx, message: `معرف مشغل غير معروف: ${key}` });
+      continue;
+    }
+    if (typeof v !== 'string' || !v.trim()) {
+      counts.linksSkipped += 1;
+      errors.push({ ...ctx, message: `رابط فارغ للمشغل: ${key}` });
+      continue;
+    }
+    out[key] = v.trim();
+  }
+  return out;
+}
+
+function seedCleanServers(list, ctx, errors, counts) {
+  const out = [];
+  if (list == null) return out;
+  if (!Array.isArray(list)) {
+    errors.push({ ...ctx, message: 'servers يجب أن تكون قائمة' });
+    return out;
+  }
+  for (const s of list) {
+    if (!s || typeof s !== 'object') {
+      counts.serversSkipped += 1;
+      errors.push({ ...ctx, message: 'سيرفر غير صالح' });
+      continue;
+    }
+    const playerId = String(s.playerId || '').trim();
+    if (playerId && !SEED_PLAYER_SET.has(playerId)) {
+      counts.serversSkipped += 1;
+      errors.push({ ...ctx, message: `معرف مشغل غير معروف في السيرفرات: ${playerId}` });
+      continue;
+    }
+    const url = String(s.url || '').trim();
+    const downloadUrl = String(s.downloadUrl || '').trim();
+    if (!url && !downloadUrl) {
+      counts.serversSkipped += 1;
+      errors.push({ ...ctx, message: 'سيرفر بلا رابط مشاهدة أو تحميل' });
+      continue;
+    }
+    out.push({
+      id: s.id && isSafeKey(s.id) ? String(s.id) : uid('srv'),
+      name: String(s.name || playerId || 'سيرفر').trim().slice(0, 80),
+      quality: String(s.quality || '1080p').trim().slice(0, 20),
+      url,
+      playerId,
+      downloadUrl,
+      isWebEmbed: Boolean(s.isWebEmbed),
+      referer: String(s.referer || '').trim(),
+    });
+  }
+  return out;
+}
+
+app.post('/api/admin/seed', requireAdmin, (req, res) => {
+  const body = req.body || {};
+  let inputWorks = null;
+  if (Array.isArray(body)) inputWorks = body;
+  else if (Array.isArray(body.works)) inputWorks = body.works;
+  else if (body && typeof body === 'object' && (body.titleAr || body.id || Array.isArray(body.episodes))) inputWorks = [body];
+  if (!inputWorks || inputWorks.length === 0) {
+    return res.status(400).json({ error: 'أرسل {works:[...]} أو عملاً واحداً' });
+  }
+  if (inputWorks.length > 1000) {
+    return res.status(400).json({ error: 'الحد الأقصى 1000 عمل في البذرة الواحدة' });
+  }
+  const globalReplace = Boolean(body.replace);
+  const counts = {
+    worksCreated: 0, worksUpdated: 0, worksSkipped: 0,
+    episodesCreated: 0, episodesUpdated: 0, episodesSkipped: 0,
+    linksApplied: 0, linksSkipped: 0, serversApplied: 0, serversSkipped: 0,
+  };
+  const errors = [];
+  const results = [];
+
+  // Indexes built once: no per-item full scans.
+  const byId = new Map();
+  const byTitleType = new Map();
+  const titleKey = (titleAr, type) => `${String(titleAr || '').trim().toLowerCase()}|${type}`;
+  for (const w of db.works) {
+    byId.set(w.id, w);
+    const k = titleKey(w.titleAr, w.type);
+    if (!byTitleType.has(k)) byTitleType.set(k, w);
+  }
+  const epIndexByWork = new Map();
+  const epIndexFor = (work) => {
+    let idx = epIndexByWork.get(work.id);
+    if (!idx) {
+      idx = new Map();
+      for (const ep of work.episodes || []) {
+        idx.set(`${Number(ep.seasonNumber || 1)}:${Number(ep.number)}`, ep);
+      }
+      epIndexByWork.set(work.id, idx);
+    }
+    return idx;
+  };
+
+  const pick = (obj, ...names) => {
+    for (const n of names) if (obj[n] !== undefined) return obj[n];
+    return undefined;
+  };
+
+  for (const input of inputWorks) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      counts.worksSkipped += 1;
+      errors.push({ work: '', message: 'عمل غير صالح' });
+      continue;
+    }
+    const type = input.type === undefined ? 'anime' : String(input.type);
+    if (!['anime', 'series', 'movie'].includes(type)) {
+      counts.worksSkipped += 1;
+      errors.push({ work: String(input.titleAr || ''), message: `نوع عمل غير معروف: ${type}` });
+      results.push({ id: null, titleAr: input.titleAr || '', status: 'skipped', episodes: { created: 0, updated: 0, skipped: 0 } });
+      continue;
+    }
+    let work = null;
+    if (input.id && byId.has(String(input.id))) work = byId.get(String(input.id));
+    else if (input.titleAr) work = byTitleType.get(titleKey(input.titleAr, type)) || null;
+
+    if (!work && !String(input.titleAr || '').trim()) {
+      counts.worksSkipped += 1;
+      errors.push({ work: '', message: 'العنوان العربي مطلوب لإنشاء عمل جديد' });
+      results.push({ id: null, titleAr: '', status: 'skipped', episodes: { created: 0, updated: 0, skipped: 0 } });
+      continue;
+    }
+
+    const isNewWork = !work;
+    if (isNewWork) {
+      const id = input.id && isSafeKey(input.id) && !byId.has(String(input.id)) ? String(input.id) : uid('work');
+      work = {
+        id, type,
+        titleAr: '', titleEn: '', overviewAr: '', posterUrl: '', bannerUrl: '',
+        year: new Date().getFullYear(), rating: 8.0, ratingCount: 0, views: 0, likes: 0,
+        genres: [], isFeatured: false, isOngoing: true, isUpcoming: false, isDubbed: false,
+        comingSoonLabelAr: null, releaseDayAr: null, releaseTimeAr: null,
+        episodes: [], createdAt: nowIso(),
+      };
+      db.works.unshift(work);
+      byId.set(work.id, work);
+    }
+
+    // Work fields: update only what was sent (aliases accepted).
+    const setStr = (field, value, max) => {
+      if (value !== undefined) work[field] = String(value ?? '').trim().slice(0, max);
+    };
+    if (input.type !== undefined) work.type = type;
+    setStr('titleAr', input.titleAr, 140);
+    setStr('titleEn', pick(input, 'titleEn'), 140);
+    if (!work.titleEn) work.titleEn = work.titleAr;
+    setStr('overviewAr', pick(input, 'overviewAr', 'overview'), 2000);
+    setStr('posterUrl', input.posterUrl, 2000);
+    setStr('bannerUrl', input.bannerUrl, 2000);
+    if (!work.bannerUrl) work.bannerUrl = work.posterUrl || '';
+    if (input.year !== undefined) work.year = Number(input.year) || work.year;
+    if (input.rating !== undefined) work.rating = clamp(Number(input.rating) || 0, 0, 10);
+    if (Array.isArray(input.genres)) {
+      work.genres = input.genres.map((g) => String(g).trim()).filter(Boolean);
+    } else if (typeof input.genres === 'string') {
+      work.genres = input.genres.split(',').map((g) => g.trim()).filter(Boolean);
+    }
+    const setBool = (field, value) => { if (value !== undefined) work[field] = Boolean(value); };
+    setBool('isFeatured', pick(input, 'featured', 'isFeatured'));
+    setBool('isOngoing', pick(input, 'ongoing', 'isOngoing'));
+    setBool('isUpcoming', pick(input, 'upcoming', 'isUpcoming'));
+    setBool('isDubbed', pick(input, 'dubbed', 'isDubbed'));
+    const coming = pick(input, 'comingSoonLabel', 'comingSoonLabelAr');
+    if (coming !== undefined) work.comingSoonLabelAr = coming ? String(coming) : null;
+    else if (work.isUpcoming && !work.comingSoonLabelAr) work.comingSoonLabelAr = 'قريباً';
+    const day = pick(input, 'releaseDay', 'releaseDayAr');
+    if (day !== undefined) work.releaseDayAr = day ? String(day) : null;
+    const time = pick(input, 'releaseTime', 'releaseTimeAr');
+    if (time !== undefined) work.releaseTimeAr = time ? String(time) : null;
+
+    byTitleType.set(titleKey(work.titleAr, work.type), work);
+    if (isNewWork) counts.worksCreated += 1; else counts.worksUpdated += 1;
+
+    const workResult = {
+      id: work.id, titleAr: work.titleAr,
+      status: isNewWork ? 'created' : 'updated',
+      episodes: { created: 0, updated: 0, skipped: 0 },
+    };
+    results.push(workResult);
+
+    const replace = input.replace !== undefined ? Boolean(input.replace) : globalReplace;
+    const inputEpisodes = Array.isArray(input.episodes) ? input.episodes : [];
+    work.episodes = work.episodes || [];
+    const epIdx = epIndexFor(work);
+
+    for (const ein of inputEpisodes) {
+      const seasonNumber = Number(ein?.seasonNumber ?? 1);
+      const number = Number(ein?.number);
+      const epLabel = `موسم ${seasonNumber} حلقة ${ein?.number}`;
+      if (!ein || typeof ein !== 'object' || !Number.isInteger(number) || number < 1 ||
+          !Number.isInteger(seasonNumber) || seasonNumber < 1 || seasonNumber > 99) {
+        counts.episodesSkipped += 1;
+        workResult.episodes.skipped += 1;
+        errors.push({ work: work.titleAr, episode: epLabel, message: 'رقم موسم أو حلقة غير صالح' });
+        continue;
+      }
+      const ctx = { work: work.titleAr, episode: epLabel };
+      const epReplace = ein.replace !== undefined ? Boolean(ein.replace) : replace;
+      const playerUrls = seedCleanUrlMap(ein.playerUrls, ctx, errors, counts);
+      const downloadUrls = seedCleanUrlMap(ein.downloadUrls, ctx, errors, counts);
+      const servers = seedCleanServers(ein.servers, ctx, errors, counts);
+
+      let ep = epIdx.get(`${seasonNumber}:${number}`) || null;
+      const isNewEp = !ep;
+      if (isNewEp) {
+        ep = {
+          id: ein.id && isSafeKey(ein.id) ? String(ein.id) : uid('ep'),
+          seasonNumber, number,
+          titleAr: `الحلقة ${number}`, durationMin: 24, thumbnailUrl: '',
+          introStartSec: 0, introEndSec: 85, subtitles: [],
+          playerUrls: {}, downloadUrls: {}, isNew: false, servers: [],
+        };
+        work.episodes.push(ep);
+        epIdx.set(`${seasonNumber}:${number}`, ep);
+      }
+      if (ein.titleAr !== undefined) ep.titleAr = String(ein.titleAr).trim() || ep.titleAr;
+      if (ein.durationMin !== undefined) ep.durationMin = Number(ein.durationMin) || ep.durationMin;
+      if (ein.thumbnailUrl !== undefined) ep.thumbnailUrl = String(ein.thumbnailUrl);
+      if (ein.introStartSec !== undefined) ep.introStartSec = Number(ein.introStartSec) || 0;
+      if (ein.introEndSec !== undefined) ep.introEndSec = Number(ein.introEndSec) || 0;
+      if (Array.isArray(ein.subtitles)) ep.subtitles = ein.subtitles;
+      if (ein.isNew !== undefined) ep.isNew = Boolean(ein.isNew);
+
+      ep.playerUrls = ep.playerUrls || {};
+      ep.downloadUrls = ep.downloadUrls || {};
+      ep.servers = ep.servers || [];
+      if (epReplace) {
+        if (ein.playerUrls !== undefined) ep.playerUrls = { ...playerUrls };
+        if (ein.downloadUrls !== undefined) ep.downloadUrls = { ...downloadUrls };
+        if (ein.servers !== undefined) ep.servers = servers;
+      } else {
+        Object.assign(ep.playerUrls, playerUrls);
+        Object.assign(ep.downloadUrls, downloadUrls);
+        const srvKey = (s) => s.id && ep.servers.some((x) => x.id === s.id)
+          ? `id:${s.id}`
+          : `${s.playerId}|${s.quality}|${s.name}`;
+        const existing = new Map(ep.servers.map((s) => [`${s.playerId || ''}|${s.quality || ''}|${s.name || ''}`, s]));
+        const bySrvId = new Map(ep.servers.map((s) => [s.id, s]));
+        for (const srv of servers) {
+          const found = bySrvId.get(srv.id) || existing.get(srvKey(srv).replace(/^id:/, ''));
+          if (found) Object.assign(found, { ...srv, id: found.id });
+          else {
+            ep.servers.push(srv);
+            existing.set(`${srv.playerId}|${srv.quality}|${srv.name}`, srv);
+            bySrvId.set(srv.id, srv);
+          }
+        }
+      }
+      counts.linksApplied += Object.keys(playerUrls).length + Object.keys(downloadUrls).length;
+      counts.serversApplied += servers.length;
+      if (isNewEp) { counts.episodesCreated += 1; workResult.episodes.created += 1; }
+      else { counts.episodesUpdated += 1; workResult.episodes.updated += 1; }
+    }
+
+    work.episodes.sort((a, b) =>
+      Number(a.seasonNumber || 1) - Number(b.seasonNumber || 1) || Number(a.number) - Number(b.number));
+  }
+
+  recordAudit(req.user, 'admin.seed', 'catalog', null, { ...counts, replace: globalReplace });
+  saveDb();
+  res.json({ ok: true, replace: globalReplace, counts, results, errors });
+});
+
 app.get('/api/admin/overview', requireAdmin, (req, res) => {
   const allComments = [];
   for (const [workKey, list] of Object.entries(db.commentsByKey || {})) {
