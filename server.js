@@ -55,10 +55,10 @@ const APP_UPDATE_CONFIG = Object.freeze({
   notes: 'تحسينات في الأداء وسلاسة التصفح وإصلاحات عامة.',
 });
 
-// سجل المشغلات الـ111 (نفس سجل التطبيق بما فيه uqload وdoodstream؛
+// سجل المشغلات الـ113 (نفس سجل التطبيق بما فيه uqload وdoodstream؛
 // السيرفر يقبل أي playerId، والقائمة خانات لوحة الويب والتحقق)
 const PLAYER_IDS = Object.freeze([
-  'mp4plus', 'anafast', 'streamzo', 'anaplayer', 'vidmoly', 'arabhd', 'estream', 'okhd', 'film77', 'cimanow', 'vidtube', 'updown', '1vid', 'cybervynx', 'mp4upload', 'vdesk', 'vidspeed', 'vidoba', 'cdnplus', 'ok.ru', 'youdbox', 'filemoon', 'mixdrop', 'fembed', 'voe', 'streamwish', 'vidshare', 'vidbm', 'extreamnow', 'ryderjet', 'hgcloud', 'streamhide', 'lulustream', 'byse', 'upzur', 'vk', 'abstream', 'uptostream', 'streamtape', 'firestream', 'okstream', 'vidara', 'streamhls', 'upnshare', 'abyssplayer', 'listeamed', 'dintezuvio', 'uploady', 'goodstream', 'vinovo', 'contentst', 'earnvids', 'upbolt', 'hexload', 'ghbrisk', 'wishfast', 'sfastwish', 'jodwish', 'sbanh', 'sbchill', 'sbbrisk', 'viewsb', 'sblongvu', 'likessb', 'sbsonic', 'hailindihg', 'filelions', 'fviplions', 'vidhidepro', 'hglink', 'gradehgplus', 'yonaplay', 'rakufy', 'soraplay', 'burstcloud', 'dailymotion', 'rutube', 'sibnet', 'yourupload', 'hqq', 'megamax', '4shared', 'vidyard', 'videas', 'michi', 'iplayerhls', '4meplayer', 'highload', 'vidrco', 'mega', 'videa', 'embedwish', 'wishembed', 'mwish', 'dwish', 'flaswish', 'kswplayer', 'strwish', 'awish', 'streamhg', 'vidhidevip', 'vidhidepre', 'smoothpre', 'uqload', 'doodstream', 'playmate', 'megaup', 'solidfiles', 'vidbam', 'qiwi', 'snoanime',
+  'mp4plus', 'anafast', 'streamzo', 'anaplayer', 'vidmoly', 'arabhd', 'estream', 'okhd', 'film77', 'cimanow', 'vidtube', 'updown', '1vid', 'cybervynx', 'mp4upload', 'vdesk', 'vidspeed', 'vidoba', 'cdnplus', 'ok.ru', 'youdbox', 'filemoon', 'mixdrop', 'fembed', 'voe', 'streamwish', 'vidshare', 'vidbm', 'extreamnow', 'ryderjet', 'hgcloud', 'streamhide', 'lulustream', 'byse', 'upzur', 'vk', 'abstream', 'uptostream', 'streamtape', 'firestream', 'okstream', 'vidara', 'streamhls', 'upnshare', 'abyssplayer', 'listeamed', 'dintezuvio', 'uploady', 'goodstream', 'vinovo', 'contentst', 'earnvids', 'upbolt', 'hexload', 'ghbrisk', 'wishfast', 'sfastwish', 'jodwish', 'sbanh', 'sbchill', 'sbbrisk', 'viewsb', 'sblongvu', 'likessb', 'sbsonic', 'hailindihg', 'filelions', 'fviplions', 'vidhidepro', 'hglink', 'gradehgplus', 'yonaplay', 'rakufy', 'soraplay', 'burstcloud', 'dailymotion', 'rutube', 'sibnet', 'yourupload', 'hqq', 'megamax', '4shared', 'vidyard', 'videas', 'michi', 'iplayerhls', '4meplayer', 'highload', 'vidrco', 'mega', 'videa', 'embedwish', 'wishembed', 'mwish', 'dwish', 'flaswish', 'kswplayer', 'strwish', 'awish', 'streamhg', 'vidhidevip', 'vidhidepre', 'smoothpre', 'uqload', 'doodstream', 'playmate', 'megaup', 'solidfiles', 'vidbam', 'qiwi', 'snoanime', 'sendvid', 'upstream',
 ]);
 
 const PORT = Number(process.env.PORT || 4000);
@@ -1161,9 +1161,25 @@ function serializeServer(s) {
   };
 }
 
+function seasonNameOf(episodes, seasonNumber) {
+  const ep = (episodes || []).find((e) =>
+    Number(e.seasonNumber || 1) === Number(seasonNumber) &&
+    typeof e.seasonName === 'string' && e.seasonName.trim());
+  return ep ? ep.seasonName.trim() : '';
+}
+
+function cleanSeasonName(v) {
+  return String(v ?? '').trim().slice(0, 120);
+}
+
 function serializeWork(work, { includeEpisodes = true } = {}) {
   const episodes = Array.isArray(work.episodes) ? work.episodes : [];
   const seasonsSet = new Set(episodes.map((e) => e.seasonNumber || 1));
+  const seasons = [...seasonsSet].map(Number).sort((a, b) => a - b).map((seasonNumber) => ({
+    seasonNumber,
+    seasonName: seasonNameOf(episodes, seasonNumber),
+    episodesCount: episodes.filter((e) => Number(e.seasonNumber || 1) === seasonNumber).length,
+  }));
   const base = {
     id: work.id,
     type: work.type,
@@ -1187,6 +1203,7 @@ function serializeWork(work, { includeEpisodes = true } = {}) {
     releaseTimeAr: work.releaseTimeAr || null,
     episodesCount: episodes.length,
     seasonsCount: seasonsSet.size || (episodes.length > 0 ? 1 : 0),
+    seasons,
     createdAt: work.createdAt,
   };
   if (includeEpisodes) {
@@ -1731,6 +1748,7 @@ details.player .body{padding:0 14px 14px}
           <h2 id="epFormTitle">إضافة حلقة / موسم جديد</h2>
           <div class="row">
             <div><label>رقم الموسم</label><input id="efSeason" type="number" min="1" max="99" dir="ltr"></div>
+            <div><label>اسم الموسم (اختياري)</label><input id="efSeasonName" placeholder="مثال: Naruto Shippuden"></div>
             <div><label>رقم الحلقة</label><input id="efNumber" type="number" min="1" dir="ltr"></div>
             <div><label>المدة (د)</label><input id="efDuration" type="number" min="1" max="300" dir="ltr"></div>
           </div>
@@ -1759,7 +1777,7 @@ details.player .body{padding:0 14px 14px}
         <div style="height:12px"></div>
         <div class="card">
           <h2 id="manualTitle">سيرفرات المشاهدة اليدوية (0)</h2>
-          <p class="meta" style="margin-bottom:10px">خوادم خارج خانات المشغلات الـ111؛ تبقى كما هي عند حفظ الخانات.</p>
+          <p class="meta" style="margin-bottom:10px">خوادم خارج خانات المشغلات الـ113؛ تبقى كما هي عند حفظ الخانات.</p>
           <div id="manualList"></div>
           <h3 class="sec">إضافة سيرفر جديد للحلقة</h3>
           <div class="row">
@@ -1773,7 +1791,7 @@ details.player .body{padding:0 14px 14px}
           <div style="height:12px"></div>
           <button id="msAddBtn" class="primary">إضافة السيرفر</button>
         </div>
-        <h2 id="playersHeading">خانات المشغلات والمولدات (111) بجوداتها</h2>
+        <h2 id="playersHeading">خانات المشغلات والمولدات (113) بجوداتها</h2>
         <input id="playerSearch" placeholder="ابحث عن مشغّل بالاسم أو المعرّف...">
         <p class="meta" style="margin:10px 0">لكل مشغل: رابط مشاهدة ورابط تحميل ومشاهدة وتحميل لكل جودة 1080p–240p. الرابط الموضوع في خانة جودة يولّد تلك الجودة بالضبط عند اختيارها.</p>
         <div id="playersList"></div>
@@ -2016,7 +2034,7 @@ details.player .body{padding:0 14px 14px}
     <div class="card"><h3 class="sec" style="margin-top:0">البذر</h3>
       <p class="meta">إضافة أعمال وحلقات وروابط دفعة واحدة بلصق JSON أو رفع ملف. الموجود يُحدَّث ولا يُكرَّر، والروابط تُدمج ما لم تفعّل الاستبدال.</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">خانات المشغلات والجودات</h3>
-      <p class="meta">لكل حلقة 111 خانة مشغل (بما فيها uqload وDoodStream). ضع رابط المشاهدة والتحميل وروابط كل جودة 1080p–240p في خانة المشغل، وسيسبّق التطبيق مولدات الجودة التي يختارها المستخدم ويبدأ الأسرع. الخوادم اليدوية خارج الخانات لا تُمس عند الحفظ.</p></div>
+      <p class="meta">لكل حلقة 113 خانة مشغل (بما فيها uqload وDoodStream). ضع رابط المشاهدة والتحميل وروابط كل جودة 1080p–240p في خانة المشغل، وسيسبّق التطبيق مولدات الجودة التي يختارها المستخدم ويبدأ الأسرع. الخوادم اليدوية خارج الخانات لا تُمس عند الحفظ.</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">معنى الألوان</h3>
       <p class="meta">أزرق — تعديل أو فتح<br>أخضر — نشط / متصل / ردود<br>برتقالي — تحذير أو حرق أحداث<br>أحمر — حذف أو حظر (يطلب تأكيداً دائماً)</p></div>
     <div class="card"><h3 class="sec" style="margin-top:0">نصيحة</h3>
@@ -2490,6 +2508,10 @@ function openWork(id){
     showSection('episodesView');
   }).catch(fail);
 }
+function seasonLabel(eps, s){
+  var named = eps.filter(function(e){ return Number(e.seasonNumber || 1) === s && e.seasonName && String(e.seasonName).trim(); })[0];
+  return named ? String(named.seasonName).trim() : ('الموسم ' + s);
+}
 function sortedEpisodes(){
   return (currentWork.episodes || []).slice().sort(function(a, b){
     return (Number(a.seasonNumber || 1) - Number(b.seasonNumber || 1)) ||
@@ -2508,7 +2530,7 @@ function renderEpisodes(){
   $('episodesSub').textContent = currentWork.titleAr + ' • ' + seasons.length +
     ' موسم • ' + eps.length + ' حلقة';
   var items = [{ id: 'all', label: 'كل المواسم', count: eps.length }].concat(seasons.map(function(s){
-    return { id: String(s), label: 'الموسم ' + s,
+    return { id: String(s), label: seasonLabel(eps, s),
       count: eps.filter(function(e){ return Number(e.seasonNumber || 1) === s; }).length };
   }));
   pillsHtml($('seasonPills'), items, seasonFilter);
@@ -2524,14 +2546,14 @@ function renderEpisodes(){
   list.forEach(function(ep){
     var season = Number(ep.seasonNumber || 1);
     if (seasonFilter === 'all' && season !== lastSeason) {
-      html += '<div class="row" style="margin:14px 0 8px"><h2 style="flex:1;margin:0">الموسم ' +
-        season + '</h2>' +
+      html += '<div class="row" style="margin:14px 0 8px"><h2 style="flex:1;margin:0">' +
+        esc(seasonLabel(eps, season)) + '</h2>' +
         '<button class="small fixed" data-seasonact="renumber" data-season="' + season + '">إعادة ترقيم الموسم</button>' +
         '<button class="small danger fixed" data-seasonact="delete" data-season="' + season + '">حذف الموسم</button></div>';
       lastSeason = season;
     }
     var srvCount = (ep.servers || []).length;
-    html += '<div class="ep"><div class="num">م' + season + ' / ح' + esc(ep.number) + '</div>' +
+    html += '<div class="ep"><div class="num">' + esc(seasonLabel(eps, season)) + ' / ح' + esc(ep.number) + '</div>' +
       '<div style="flex:1;min-width:0"><div>' + esc(ep.titleAr || ('الحلقة ' + ep.number)) +
       (ep.isNew ? ' <span class="badge on">جديد</span>' : '') + '</div>' +
       '<div class="meta">' + esc(ep.durationMin || 24) + ' دقيقة • ' + srvCount + ' سيرفر</div></div>' +
@@ -2600,6 +2622,7 @@ function openEpForm(ep){
   $('epFormTitle').textContent = ep ? 'تعديل الحلقة والسيرفرات' : 'إضافة حلقة / موسم جديد';
   $('epSaveBtn').textContent = ep ? 'حفظ تعديلات الحلقة' : 'إضافة الحلقة فوراً';
   $('efSeason').value = season;
+  $('efSeasonName').value = ep ? (ep.seasonName || '') : seasonLabel(eps, season) === ('الموسم ' + season) ? '' : seasonLabel(eps, season);
   $('efNumber').value = ep ? ep.number : nextNumber;
   $('efDuration').value = ep ? (ep.durationMin || 24) : 24;
   $('efTitle').value = ep ? (ep.titleAr || '') : '';
@@ -2617,6 +2640,7 @@ $('epSaveBtn').addEventListener('click', function(){
   var num = Number($('efNumber').value) || 1;
   var body = {
     seasonNumber: Number($('efSeason').value) || 1,
+    seasonName: $('efSeasonName').value.trim(),
     number: num,
     durationMin: Number($('efDuration').value) || 24,
     titleAr: $('efTitle').value.trim() || ('الحلقة ' + num),
@@ -2689,7 +2713,7 @@ $('scheduleUnscheduled').addEventListener('click', function(ev){
 });
 </script>
 <script>
-/* ===== خانات المشغلات الـ111 والسيرفرات اليدوية ===== */
+/* ===== خانات المشغلات الـ113 والسيرفرات اليدوية ===== */
 function openServers(ep){
   currentEp = ep;
   slotState = {};
@@ -5457,7 +5481,7 @@ app.get('/api/works/:workId/seasons', (req, res) => {
   const seasons = Object.keys(map)
     .map(Number)
     .sort((a, b) => a - b)
-    .map((seasonNumber) => ({ seasonNumber, episodesCount: map[seasonNumber] }));
+    .map((seasonNumber) => ({ seasonNumber, seasonName: seasonNameOf(work.episodes, seasonNumber), episodesCount: map[seasonNumber] }));
   res.json({ workId: work.id, seasons });
 });
 
@@ -7102,14 +7126,16 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
         if (!sObj || typeof sObj !== 'object') continue;
         const sNumRaw = pick(sObj, 'seasonNumber', 'season', 'number', 'season_number');
         const sNum = sNumRaw !== undefined ? seedParsePositiveSeason(sNumRaw) : workDefaultSeason;
+        const sNameRaw = pick(sObj, 'seasonName', 'season_name');
+        const sName = sNameRaw !== undefined ? cleanSeasonName(sNameRaw) : undefined;
         const sEps = Array.isArray(sObj.episodes) ? sObj.episodes : [];
         for (const ein of sEps) {
           if (!ein || typeof ein !== 'object') {
-            normalizedInputEpisodes.push({ __raw: ein, __season: sNum });
+            normalizedInputEpisodes.push({ __raw: ein, __season: sNum, __seasonName: sName });
           } else {
             const epSeasonRaw = pick(ein, 'seasonNumber', 'season', 'season_number');
             const finalSeason = epSeasonRaw !== undefined ? seedParsePositiveSeason(epSeasonRaw) : sNum;
-            normalizedInputEpisodes.push({ __raw: ein, __season: finalSeason });
+            normalizedInputEpisodes.push({ __raw: ein, __season: finalSeason, __seasonName: sName });
           }
         }
       }
@@ -7155,7 +7181,7 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
           seasonNumber, number,
           titleAr: `الحلقة ${number}`, durationMin: 24, thumbnailUrl: '',
           introStartSec: 0, introEndSec: 85, subtitles: [],
-          playerUrls: {}, downloadUrls: {}, isNew: false, servers: [],
+          playerUrls: {}, downloadUrls: {}, isNew: false, servers: [], seasonName: '',
         };
         work.episodes.push(ep);
         epIdx.set(`${seasonNumber}:${number}`, ep);
@@ -7173,6 +7199,11 @@ app.post('/api/admin/seed', requireAdmin, (req, res) => {
       if (ein.introEndSec !== undefined) ep.introEndSec = Number(ein.introEndSec) || 0;
       if (Array.isArray(ein.subtitles)) ep.subtitles = ein.subtitles;
       if (ein.isNew !== undefined) ep.isNew = Boolean(ein.isNew);
+      // seasonName: على الحلقة يغلب اسم كائن الموسم؛ غيابهما لا يمس الاسم
+      // المحفوظ ولا الروابط (إعادة بذر الاسم فقط آمنة).
+      const epSeasonNameRaw = pick(ein, 'seasonName', 'season_name');
+      if (epSeasonNameRaw !== undefined) ep.seasonName = cleanSeasonName(epSeasonNameRaw);
+      else if (wrapped.__seasonName !== undefined) ep.seasonName = wrapped.__seasonName;
 
       ep.playerUrls = ep.playerUrls || {};
       ep.downloadUrls = ep.downloadUrls || {};
@@ -7503,6 +7534,7 @@ app.post('/api/admin/works/:workId/episodes', requireAdmin, (req, res) => {
   const ep = {
     id: b.id && isSafeKey(b.id) ? String(b.id) : uid('ep'),
     seasonNumber: Number(b.seasonNumber || 1),
+    seasonName: cleanSeasonName(b.seasonName ?? b.season_name),
     number: Number(b.number || work.episodes.length + 1),
     titleAr: String(b.titleAr || `الحلقة ${work.episodes.length + 1}`).trim(),
     durationMin: Number(b.durationMin || 24),
@@ -7562,6 +7594,7 @@ app.put('/api/admin/works/:workId/episodes/:episodeId', requireAdmin, (req, res)
   const b = req.body || {};
 
   if (b.seasonNumber !== undefined) ep.seasonNumber = Number(b.seasonNumber) || 1;
+  if (b.seasonName !== undefined || b.season_name !== undefined) ep.seasonName = cleanSeasonName(b.seasonName ?? b.season_name);
   if (b.number !== undefined) ep.number = Number(b.number) || ep.number;
   if (b.titleAr !== undefined) ep.titleAr = String(b.titleAr).trim();
   if (b.durationMin !== undefined) ep.durationMin = Number(b.durationMin) || 24;
